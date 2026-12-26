@@ -87,6 +87,18 @@ DEFAULTS = {
         "sandbox": "workspace-write",
         "timeout_seconds": 3600,
     },
+    # ---------------- ARK Inbox (push-only token, see apps/ark.py) ----------------
+    "ark": {
+        "url": "",                    # ARK server, e.g. https://ark.example.com; empty = not connected
+        "project": "",                # ARK project id; empty = your personal ARK Inbox
+        "mentions": False,            # push your own "@ARK ..." chat messages
+        "mentions_since": 0,          # set when mentions are switched on; older messages are never pushed
+        "mention_settle_seconds": 90, # wait this long after an @ARK message so follow-ups join its context
+        "mention_organize_wait_seconds": 900,  # then wait for the AI organizer, as @infohub tasks do, at most this long
+        "proxy": "auto",              # auto (OS settings) | direct | http://host:port
+        "timeout_seconds": 20,
+        "infohub_url": "",            # link base for pushed units; empty = this dashboard's address
+    },
     # ---------------- Layer 3: applications ----------------
     "apps": {
         "desktop": {"notifications": True, "mine_only": False, "poll_seconds": 5},
@@ -112,7 +124,7 @@ EDITABLE = ["hub.backup.enabled", "hub.backup.interval_days", "me.names", "hub.p
             "apps.reminders.event_lead_minutes", "organize.polish", "ai.enabled", "ai.model",
             "ai.base_url", "ai.api_key", "ai.daily_budget_usd", "ai.interval_minutes", "ai.policies", "ai.polish_policies",
             "segment_max_messages", "segment_gap_minutes", "agent_tasks.enabled", "agent_tasks.workspace",
-            "agent_tasks.sandbox", "agent_tasks.codex_command"]
+            "agent_tasks.sandbox", "agent_tasks.codex_command", "ark.url", "ark.project", "ark.mentions"]
 
 
 def read_settings() -> dict:
@@ -186,6 +198,18 @@ def write_settings(flat: dict) -> dict:
         if flat["agent_tasks.enabled"] and not read_settings().get("agent_tasks.enabled"):
             import time
             data["agent_tasks.enabled_since"] = int(time.time())
+    if "ark.url" in flat or "ark.project" in flat:
+        from .apps import ark
+        if "ark.url" in flat:
+            data["ark.url"] = ark.clean_url(flat["ark.url"])
+        if "ark.project" in flat:
+            data["ark.project"] = ark.clean_project(flat["ark.project"])
+    if "ark.mentions" in flat:
+        if not isinstance(flat["ark.mentions"], bool):
+            raise ValueError("@ARK from my chats must be true or false")
+        if flat["ark.mentions"] and not read_settings().get("ark.mentions"):
+            import time
+            data["ark.mentions_since"] = int(time.time())
     if "agent_tasks.workspace" in flat:
         value = flat["agent_tasks.workspace"]
         if not isinstance(value, str):

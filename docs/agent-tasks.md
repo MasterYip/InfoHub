@@ -34,7 +34,10 @@ Only the source adapter's `from_me` identity flag is accepted. Display names and
 quoted mentions do not authorize execution. Store, Digest and Ignore chats are excluded.
 There is no message-type restriction on an owner's decoded `@infohub` request.
 The current account's messages must already be syncing into Info Hub.
-Source adapters that do not populate `from_me` cannot trigger tasks.
+Source adapters that do not populate `from_me` cannot trigger tasks. Each adapter compares
+the sender's account id with the signed-in account; for Feishu that is the open_id of the
+user logged in to the organization's `lark-cli` profile (or `owner_id` in its account entry).
+`@ARK` messages use the same check; see [Push to ARK](ark.md).
 The names in Settings identify mentions and personal tags; they do not authenticate
 the sender of an executable task. Other senders' mentions are not queued or listed
 as unqueued agent requests.

@@ -175,6 +175,11 @@ main{padding:12px 16px}
 .unit-menu button{display:block;width:100%;border:0;background:none;color:var(--ink);font:inherit;font-size:13px;text-align:left;padding:6px 10px;border-radius:4px;cursor:pointer}
 .unit-menu button:hover,.unit-menu button:focus{background:var(--btn);outline:none}
 .unit-menu button:disabled{color:var(--mute);cursor:default}
+.ark-note-box{padding:4px 6px 6px;width:260px;max-width:100%}
+.ark-note-input{width:100%;box-sizing:border-box;resize:vertical;min-height:56px;font:inherit;font-size:13px;color:var(--ink);background:var(--bg,transparent);border:1px solid var(--input-border);border-radius:6px;padding:5px 7px}
+.ark-note-actions{display:flex;justify-content:flex-end;gap:4px;margin-top:4px}
+.unit-menu .ark-note-actions button{display:inline-block;width:auto;padding:4px 10px;border:1px solid var(--input-border)}
+.unit-menu .ark-note-actions .ark-note-send{background:var(--btn)}
 .unit-dialog{width:min(620px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:18px;border:1px solid var(--input-border);border-radius:8px;background:var(--lane);color:var(--ink);overflow:auto;font:inherit}
 .unit-dialog::backdrop{background:#0006}
 .unit-dialog h2{font-size:16px;margin:0 0 12px}
@@ -185,6 +190,8 @@ main{padding:12px 16px}
 .unit-dialog textarea{min-height:100px}
 .unit-dialog footer{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
 .unit-error{color:var(--p0);font-size:12px;white-space:pre-wrap}
+.unit-note{font-size:12px;padding:4px 10px;white-space:pre-wrap}
+.unit-note:empty,.unit-error:empty{display:none}
 @media(max-width:480px){.unit-fields{grid-template-columns:minmax(0,1fr)}.unit-dialog{padding:12px}}
 .group-filters{display:grid;grid-template-columns:minmax(180px,2fr) repeat(4,minmax(120px,1fr));gap:7px;margin-bottom:10px}
 .group-filters input,.group-filters select{width:100%;min-width:0}
@@ -575,6 +582,12 @@ const I18N_ZH = {
   "No conversations in progress — everything is organized.": "没有进行中的对话，全部已整理。",
   "You": "你",
   "Assistant": "助手",
+  "Copy Agent API": "复制 Agent API",
+  "Use InfoHub Agent API v1 at {base}.": "通过 {base} 使用 InfoHub Agent API v1。",
+  "If this host is local to the sender, use an address reachable from your environment.": "如果此地址仅供发送方本机访问，请换成你的环境能访问的地址。",
+  "If login is enabled, send Authorization: Bearer <INFOHUB_TOKEN>. Use a read token for queries and a write-scoped token for writes.": "如果已启用登录，请发送 Authorization: Bearer <INFOHUB_TOKEN>。查询使用 read 权限，写入需要 write 权限。",
+  "Start here to discover tools, JSON schemas and scopes": "先读取工具目录，获取 JSON Schema 和权限要求",
+  "Send the arguments as a JSON object. Add ?dry_run=1 to preview writes.": "将参数作为 JSON 对象发送。写操作可加 ?dry_run=1 预览。",
   "{n} change(s)": "{n} 处修改",
   "Copy reply": "复制回复",
   "⧉ copy": "⧉ 复制",
@@ -734,6 +747,12 @@ const I18N_ZH = {
   "No runs yet.": "还没有运行记录。",
   "updated {time}": "更新于 {time}",
   "syncing…": "同步中…",
+  "Syncing...": "同步中…",
+  "Sync is running in the background": "正在后台同步",
+  "Sync messages": "同步消息",
+  "sync failed: {error}": "同步失败：{error}",
+  "sync status unavailable: {error}": "暂时无法获取同步状态：{error}",
+  "sync request failed: {error}": "同步请求失败：{error}",
   "sync complete — current view kept": "同步完成，当前视图已保留",
   "Matches for “{q}”": "“{q}”的搜索结果",
   "People": "人",
@@ -762,7 +781,44 @@ const I18N_ZH = {
   "Nothing matches the selected types.": "没有符合所选类别的条目。",
   "Within 7 days": "7 天内",
   "Future": "7 天以后",
-  "1 day": "1 天"
+  "1 day": "1 天",
+  "ARK": "ARK",
+  "Push to ARK": "推送到 ARK",
+  "Pushing to ARK…": "正在推送到 ARK…",
+  "Pushed to ARK": "已推送到 ARK",
+  "Already pushed to ARK": "已推送过",
+  "Push to ARK again": "再次推送到 ARK",
+  "Add your note (optional)": "添加你的备注（可选）",
+  "Open in ARK": "在 ARK 中打开",
+  "ARK status: {status}": "ARK 状态：{status}",
+  "Refresh ARK status": "刷新 ARK 状态",
+  "ARK push failed: {error}": "推送到 ARK 失败：{error}",
+  "ARK server URL": "ARK 服务器地址",
+  "Inbox push token": "Inbox 推送令牌",
+  "Configured · …{last4}": "已配置 · …{last4}",
+  "Paste the arki_ token from ARK": "粘贴 ARK 中的 arki_ 令牌",
+  "Remove token": "移除令牌",
+  "ARK project id": "ARK 项目 ID",
+  "Empty = your personal ARK Inbox": "留空 = 你的个人 ARK Inbox",
+  "@ARK from my chats": "聊天中的 @ARK",
+  "Test connection": "测试连接",
+  "Testing…": "测试中…",
+  "Connected as {user} · token “{label}” · {per_minute}/min, {per_day}/day": "已连接：{user} · 令牌“{label}” · 每分钟 {per_minute} 条，每天 {per_day} 条",
+  "The token is stored encrypted on this computer and never shown again. Create one in ARK under Settings > Agent access > Inbox push tokens.": "令牌加密保存在本机，不会再次显示。在 ARK 的“设置 > Agent 访问 > Inbox 推送令牌”中创建。",
+  "Start a message in a synced chat with @ARK to send it to your ARK Inbox. Only messages from your own account are sent.": "在已同步的聊天中以 @ARK 开头发送消息，即可推送到 ARK Inbox。只发送你本人账号的消息。",
+  "Recent @ARK messages": "最近的 @ARK 消息",
+  "No @ARK messages yet.": "还没有 @ARK 消息。",
+  "Retry": "重试",
+  "Refresh": "刷新",
+  "queued": "排队中",
+  "pushed": "已推送",
+  "retry": "等待重试",
+  "ignored": "已忽略",
+  "proposed": "已提议",
+  "filed": "已归档",
+  "rejected": "已拒绝",
+  "Not sent by your own account": "不是你本人账号发送的",
+  "Set the ARK server URL and Inbox push token in Settings > ARK first.": "请先在“设置 > ARK”中填写 ARK 服务器地址和 Inbox 推送令牌。"
 }; // end I18N_ZH
 let LANG = (() => {
   const saved = localStorage.getItem("lang");
@@ -1021,6 +1077,66 @@ function tagChips(tags) {
 const IMPORTANCE = [["high", "⭐ High"], ["medium", "● Medium"], ["low", "○ Low"]];
 let unitMenu = null;
 function closeUnitMenu() { unitMenu?.remove(); unitMenu = null; }
+const ARK_WORDS = ["queued", "pushed", "retry", "ignored", "proposed", "filed", "rejected"];
+const arkWord = w => ARK_WORDS.includes(w) ? _t(w) : wordName(w || "");
+const arkError = text => LANG === "zh" && I18N_ZH[text] ? I18N_ZH[text] : text;
+const arkLink = url => { const href = safeLink(url); return href ? el('a', {href, target:'_blank', rel:'noopener noreferrer', style:'margin-left:8px'}, _t('Open in ARK')) : null; };
+function arkState(u) {
+  if (!u.ark || u.ark.status !== 'pushed') return null;
+  const state = el('span', {class:'status', style:'margin-left:6px'});
+  const paint = () => { state.textContent = u.ark.ark_status ? _t('ARK status: {status}', {status: arkWord(u.ark.ark_status)}) : ''; };
+  paint();
+  const refresh = el('button', {class:'b', type:'button', title:_t('Refresh ARK status'), 'aria-label':_t('Refresh ARK status'),
+    style:'margin-left:6px;padding:0 6px', onclick: async () => {
+      refresh.disabled = true;
+      try {
+        const r = await api('/api/ark/status', {unit_id: u.id});
+        if (!r || r.error) throw new Error(r?.error ? arkError(r.error) : 'no response');
+        u.ark = {...u.ark, ...r.push}; paint();
+      } catch (ex) { state.textContent = ex.message; }
+      finally { refresh.disabled = false; }
+    }}, '↻');
+  return el('div', {class:'msg', 'data-ark-unit':u.id}, el('span', {class:'src s-ok'}, _t('Pushed to ARK')), state, refresh,
+    arkLink(u.ark.web_url));
+}
+// The push runs on the server (the browser never holds the ARK token); the result stays in the open menu.
+// The menu item opens a note box first: the person's note leads the item in ARK (optional).
+function arkMenuItem(menu, u) {
+  const note = el('div', {class:'unit-note', role:'status'});
+  const pushed = u.ark?.status === 'pushed' || (u.tags || []).includes('ark:pushed');
+  const box = el('div', {class:'ark-note-box', hidden:true});
+  const input = el('textarea', {class:'ark-note-input', rows:'3', placeholder:_t('Add your note (optional)'), 'aria-label':_t('Add your note (optional)')});
+  const send = el('button', {type:'button', class:'ark-note-send'}, _t('Send'));
+  const cancel = el('button', {type:'button', class:'ark-note-cancel'}, _t('Cancel'));
+  box.append(input, el('div', {class:'ark-note-actions'}, cancel, send));
+  const button = el('button', {type:'button', role:'menuitem', onclick: () => {
+    box.hidden = !box.hidden;
+    if (!box.hidden) input.focus();
+  }}, _t(pushed ? 'Push to ARK again' : 'Push to ARK') + '…');
+  const push = async () => {
+    send.disabled = true; button.disabled = true; note.style.color = ''; note.textContent = _t('Pushing to ARK…');
+    try {
+      const result = await api('/api/ark/push', {unit_id: u.id, note: input.value.trim()});
+      if (!result || result.error) throw new Error(result?.error ? arkError(result.error) : 'no response');
+      u.ark = result.push;
+      if (!(u.tags || []).includes('ark:pushed')) u.tags = [...(u.tags || []), 'ark:pushed'];
+      note.replaceChildren(_t(result.duplicate ? 'Already pushed to ARK' : 'Pushed to ARK'),
+        result.push?.ark_status ? ' · ' + _t('ARK status: {status}', {status: arkWord(result.push.ark_status)}) : '',
+        arkLink(result.push?.web_url) || '');
+      button.textContent = _t('Push to ARK again') + '…';
+      input.value = ''; box.hidden = true;
+    } catch (ex) {
+      note.style.color = 'var(--p0)'; note.textContent = _t('ARK push failed: {error}', {error: ex.message});
+    } finally { send.disabled = false; button.disabled = false; }
+  };
+  send.addEventListener('click', push);
+  cancel.addEventListener('click', () => { box.hidden = true; input.value = ''; });
+  input.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); push(); }
+    if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); box.hidden = true; }
+  });
+  menu.append(button, box, note);
+}
 async function saveUnit(id, changes) {
   const result = await api(`/api/unit/${id}`, changes);
   if (result?.error) throw new Error(result.error);
@@ -1045,6 +1161,7 @@ function showUnitMenu(e, u) {
   // Correct the automatic "for me" detection; the choice survives every later re-detection.
   command(_t(u.for_me ? _t('Not for me') : _t('Mark as for me')), () => saveUnit(u.id, {for_me: !u.for_me}));
   if (u.for_me_pinned != null) command(_t('Detect "for me" automatically'), () => saveUnit(u.id, {for_me: null}));
+  arkMenuItem(menu, u);
   command(_t('Copy link'), () => { const url = new URL(location.href); url.search = ''; url.searchParams.set('unit', u.id); return navigator.clipboard.writeText(url.href); });
   const link = safeLink(u.open_link);
   if (link) command(_t('Open source'), () => { window.open(link, '_blank', 'noopener,noreferrer'); });
@@ -1165,6 +1282,8 @@ function unitCard(u, depth = 0) {
   paintTags();
   if (VIEWER_MODE) return box;
   box.oncontextmenu = e => showUnitMenu(e, u);
+  const ark = arkState(u);
+  if (ark) box.append(ark);
   if (u.agent_task) {
     const agent = el('div', {'data-agent-message': u.agent_task.message_id || '', class: 'agent-task-state'});
     agent.append(agentTaskStatus(u.agent_task, true));
@@ -1974,7 +2093,16 @@ function renderMarkdown(md) {
 }
 async function copyText(text, btn) {
   let copied = false;
-  try { await navigator.clipboard.writeText(text); copied = true; } catch (_) {}
+  try { await navigator.clipboard.writeText(text); copied = true; } catch (_) {
+    // Clipboard API may be unavailable on a dashboard served over plain HTTP.
+    const focused = document.activeElement;
+    const field = el("textarea", {readonly: true, style: "position:fixed;inset:0 auto auto 0;opacity:0"});
+    field.value = text;
+    document.body.append(field);
+    field.select();
+    try { copied = document.execCommand("copy"); } catch (_) {}
+    finally { field.remove(); focused?.focus({preventScroll: true}); }
+  }
   if (btn) { const t = btn.textContent; btn.textContent = copied ? _t("✓ copied") : _t("Copy failed"); setTimeout(() => { btn.textContent = t; }, 1200); }
   return copied;
 }
@@ -2261,7 +2389,25 @@ const TABS = {
   },
 
   async chat() {
-    const log = el("div", {class: "lane", style: "height:calc(100vh - 150px);max-height:none"});
+    const copyStatus = el("span", {class: "status", role: "status"});
+    const copyApi = async () => {
+      const base = new URL("/api/agent/v1", location.origin).href;
+      const guide = [
+        _t("Use InfoHub Agent API v1 at {base}.", {base}),
+        _t("If this host is local to the sender, use an address reachable from your environment."),
+        _t("If login is enabled, send Authorization: Bearer <INFOHUB_TOKEN>. Use a read token for queries and a write-scoped token for writes."),
+        "",
+        _t("Start here to discover tools, JSON schemas and scopes"),
+        `GET ${base}/tools`,
+        `GET ${base}/context`,
+        `POST ${base}/tool/<name>`,
+        _t("Send the arguments as a JSON object. Add ?dry_run=1 to preview writes."),
+      ].join("\n");
+      copyStatus.textContent = await copyText(guide) ? _t("✓ copied") : _t("Copy failed");
+    };
+    const tools = el("div", {class: "chips", style: "justify-content:flex-end;align-items:center;gap:8px"}, copyStatus,
+      el("button", {class: "b", type: "button", onclick: copyApi}, _t("Copy Agent API")));
+    const log = el("div", {class: "lane", style: "height:calc(100vh - 183px);max-height:none"});
     let scrollPinned = true;
     log.onscroll = () => { scrollPinned = log.scrollHeight - log.scrollTop - log.clientHeight < 60; };
     const draw = () => {
@@ -2355,7 +2501,7 @@ const TABS = {
     const bar = el("div", {style: "display:flex;gap:6px;margin-top:8px"}, input,
       el("button", {class: "b", onclick: send, style: "padding:6px 14px"}, _t("Send")),
       el("button", {class: "b", onclick: () => { CHAT = []; CHAT_DRAFT = ""; input.value = ""; draw(); }}, _t("Clear")));
-    return el("div", {}, log, bar);
+    return el("div", {}, tools, log, bar);
   },
 
   async settings() {
@@ -2493,6 +2639,65 @@ const TABS = {
         : [el('div', {class: 'status'}, _t('No agent tasks'))]));
     };
     await refreshAgentTasks();
+    const arkToken = el("input", {id: "f_ark.token", type: "password", autocomplete: "new-password",
+      style: "width:min(360px,100%)", "aria-label": _t("Inbox push token")});
+    const removeToken = el("button", {class: "b", style: "margin-left:6px", onclick: async () => {
+      const result = await api("/api/settings", {"ark.token": null});
+      if (result.error) { $("status").textContent = result.error; return; }
+      paintToken(result.ark_token); $("status").textContent = _t("saved {key}", {key: "ark.token"});
+    }}, _t("Remove token"));
+    const paintToken = info => {
+      cfg.ark_token = info || {set: false, last4: ""};
+      arkToken.placeholder = cfg.ark_token.set ? _t("Configured · …{last4}", cfg.ark_token) : _t("Paste the arki_ token from ARK");
+      removeToken.hidden = !cfg.ark_token.set;
+    };
+    arkToken.onchange = async () => {
+      const value = arkToken.value.trim();
+      if (!value) return;
+      const result = await api("/api/settings", {"ark.token": value});
+      arkToken.value = "";
+      if (result.error) { $("status").textContent = result.error; return; }
+      paintToken(result.ark_token); $("status").textContent = _t("saved {key}", {key: "ark.token"});
+    };
+    paintToken(cfg.ark_token);
+    const arkTable = el("table", {class: "kv"},
+      field("ark.url", _t("ARK server URL"), "url"),
+      el("tr", {}, el("td", {}, _t("Inbox push token")), el("td", {}, arkToken, removeToken,
+        el("div", {class: "status", style: "margin-top:4px"}, _t("The token is stored encrypted on this computer and never shown again. Create one in ARK under Settings > Agent access > Inbox push tokens."))), el("td", {}, "")),
+      field("ark.project", _t("ARK project id")),
+      field("ark.mentions", _t("@ARK from my chats"), "bool"));
+    const arkUrl = arkTable.querySelector('[id="f_ark.url"]');
+    arkUrl.placeholder = "https://ark.example.com"; arkUrl.style.width = "min(360px,100%)";
+    const arkProject = arkTable.querySelector('[id="f_ark.project"]');
+    arkProject.placeholder = _t("Empty = your personal ARK Inbox"); arkProject.style.width = "min(360px,100%)";
+    const arkResult = el("div", {class: "status", role: "status", style: "margin:6px 0"});
+    const arkTest = el("button", {class: "b", onclick: async () => {
+      arkTest.disabled = true; arkResult.style.color = ""; arkResult.textContent = _t("Testing…");
+      try {
+        const r = await api("/api/ark/test", {});
+        if (!r || r.error) throw new Error(r?.error ? arkError(r.error) : "no response");
+        arkResult.textContent = _t("Connected as {user} · token “{label}” · {per_minute}/min, {per_day}/day",
+          {user: r.user || "?", label: r.label || "?", per_minute: r.limits?.per_minute ?? "?", per_day: r.limits?.per_day ?? "?"});
+      } catch (ex) { arkResult.style.color = "var(--p0)"; arkResult.textContent = ex.message; }
+      finally { arkTest.disabled = false; }
+    }}, _t("Test connection"));
+    const arkList = el("div");
+    const refreshArk = async () => {
+      const d = await api("/api/ark/pushes?limit=30");
+      const rows = d?.pushes || [];
+      arkList.replaceChildren(...(rows.length ? rows.map(p => el("div", {class: "it"},
+        el("div", {class: "meta"}, p.source ? srcBadge(p.source) : "", el("b", {}, p.channel_name || ""), p.sender_name || "",
+          el("span", {class: "src " + (p.status === "pushed" ? "s-ok" : p.status === "failed" ? "s-err" : "s-wait")}, arkWord(p.status)),
+          p.ark_status ? el("span", {class: "status"}, _t("ARK status: {status}", {status: arkWord(p.ark_status)})) : "",
+          arkLink(p.web_url) || ""),
+        p.title ? el("div", {class: "ark-title"}, el("b", {}, p.title)) : "",
+        el("div", {class: "msg"}, p.text || ""),
+        p.error ? el("div", {class: "status"}, arkError(p.error)) : "",
+        ["failed", "retry", "ignored"].includes(p.status) ? el("button", {class: "b", onclick: async () => {
+          await api("/api/ark/retry", {id: p.id}); await refreshArk(); }}, _t("Retry")) : ""))
+        : [el("div", {class: "status"}, _t("No @ARK messages yet."))]));
+    };
+    await refreshArk().catch(() => {});
     const backupTable = el("table", {class: "kv"},
       field("hub.backup.enabled", _t("Automatic database backups"), "bool"),
       field("hub.backup.interval_days", _t("Back up every N days"), "number"));
@@ -2718,6 +2923,10 @@ const TABS = {
       lane(_t("Settings"), null, [el("div", {class: "day"}, _t("Database backups")), backupTable, backupInfo, backupButton,
         agentSection('settings',_t('Local agent tasks'), agentTable,
           el('button', {class: 'b', onclick: refreshAgentTasks}, _t('Refresh tasks')), agentList),
+        agentSection('ark',_t('ARK'), arkTable, arkTest, arkResult,
+          el('div', {class: 'status', style: 'margin:6px 0'}, _t('Start a message in a synced chat with @ARK to send it to your ARK Inbox. Only messages from your own account are sent.')),
+          el('div', {class: 'day'}, _t('Recent @ARK messages')), arkList,
+          el('button', {class: 'b', onclick: refreshArk}, _t('Refresh'))),
         el("div", {class: "day"}, _t("Assistant task scheduler")), scheduleForm, scheduleList,
         el("div", {class: "day"}, _t("General")), settingsTable, el("div", {class: "empty"},
         _t("Saved to config/settings.local.json. Chat policies live in the database.")),
@@ -2881,11 +3090,50 @@ async function render(keepScroll = true) {
   });
   $("status").textContent = _t("updated {time}", {time: new Date().toLocaleTimeString(LOCALE())});
 }
-$("poll").onclick = async e => {
-  e.target.disabled = true; $("status").textContent = _t("syncing…");
-  try { await api("/api/poll", {}); $("status").textContent = _t("sync complete — current view kept"); }
-  finally { e.target.disabled = false; }
+let syncTimer = null;
+let syncVersion = 0;
+function showSyncState(job) {
+  const running = job.status === "running";
+  $("poll").disabled = running;
+  $("poll").dataset.i18n = running ? "Syncing..." : "Sync now";
+  $("poll").dataset.i18nTitle = running ? "Sync is running in the background" : "Sync messages";
+  $("poll").textContent = _t($("poll").dataset.i18n);
+  $("poll").title = _t($("poll").dataset.i18nTitle);
+  if (running) $("status").textContent = _t("syncing…");
+  else if (job.status === "failed") $("status").textContent = _t("sync failed: {error}", {error: job.error});
+  else if (job.status === "completed") $("status").textContent = _t("sync complete — current view kept");
+  clearTimeout(syncTimer);
+  if (running) syncTimer = setTimeout(checkSync, 1000);
+}
+async function checkSync() {
+  const version = ++syncVersion;
+  try {
+    const job = await api("/api/poll");
+    if (version !== syncVersion) return;
+    if (job.error && !job.status) throw new Error(job.error);
+    showSyncState(job);
+  } catch (err) {
+    if (version !== syncVersion) return;
+    $("status").textContent = _t("sync status unavailable: {error}", {error: err.message});
+    syncTimer = setTimeout(checkSync, 3000);
+  }
+}
+$("poll").onclick = async () => {
+  const version = ++syncVersion;
+  clearTimeout(syncTimer);
+  $("poll").disabled = true;
+  try {
+    const job = await api("/api/poll", {});
+    if (version !== syncVersion) return;
+    if (job.error && !job.status) throw new Error(job.error);
+    showSyncState(job);
+  } catch (err) {
+    if (version !== syncVersion) return;
+    $("status").textContent = _t("sync request failed: {error}", {error: err.message});
+    $("poll").disabled = false;
+  }
 };
+if (!VIEWER_MODE) checkSync();
 // the tab bar scrolls horizontally with a plain mouse wheel (scrollbar itself is hidden)
 $("tabs").addEventListener("wheel", e => { if (e.deltaY && $("tabs").scrollWidth > $("tabs").clientWidth) { $("tabs").scrollLeft += e.deltaY; e.preventDefault(); } }, {passive: false});
 function goTag(tag) {

@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS messages(
   sender TEXT, sender_name TEXT, sent_at INTEGER, kind TEXT,
   text TEXT, link TEXT, mentions_me INTEGER DEFAULT 0, from_me INTEGER DEFAULT 0,
   flags TEXT, policy TEXT, priority TEXT, labels TEXT, rule TEXT,
-  segment_id INTEGER, done INTEGER DEFAULT 0, collected_at INTEGER,
+  segment_id INTEGER, done INTEGER DEFAULT 0, collected_at INTEGER, quote TEXT,
   UNIQUE(source, account, item_key));
 CREATE INDEX IF NOT EXISTS m_time ON messages(sent_at);
 CREATE INDEX IF NOT EXISTS m_chan ON messages(source, account, channel, sent_at);
@@ -118,10 +118,21 @@ CREATE TABLE IF NOT EXISTS agent_audit(
   id INTEGER PRIMARY KEY, at INTEGER NOT NULL, principal TEXT NOT NULL,
   tool TEXT NOT NULL, target TEXT, changed INTEGER DEFAULT 0);
 CREATE INDEX IF NOT EXISTS aa_at ON agent_audit(at);
+
+-- ARK Inbox pushes: one row per pushed unit ("unit:<id>") or @ARK message ("message:<id>").
+CREATE TABLE IF NOT EXISTS ark_pushes(
+  id INTEGER PRIMARY KEY, ref TEXT NOT NULL UNIQUE, unit_id INTEGER, message_id INTEGER,
+  idempotency_key TEXT NOT NULL, status TEXT NOT NULL,
+  ark_id TEXT, ark_status TEXT, status_url TEXT, web_url TEXT, duplicate INTEGER DEFAULT 0,
+  error TEXT, error_code TEXT, attempts INTEGER DEFAULT 0, next_at INTEGER DEFAULT 0,
+  pushed_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, payload TEXT);
+CREATE INDEX IF NOT EXISTS ap_status ON ark_pushes(status, next_at);
+CREATE INDEX IF NOT EXISTS ap_unit ON ark_pushes(unit_id);
 """
 
 MSG_FIELDS = ["source", "account", "item_key", "channel", "channel_name", "is_group", "sender", "sender_name",
-              "sent_at", "kind", "text", "link", "mentions_me", "from_me", "flags", "policy", "priority", "labels", "rule"]
+              "sent_at", "kind", "text", "link", "mentions_me", "from_me", "flags", "policy", "priority", "labels", "rule",
+              "quote"]
 
 
 def _migrate_v1(path: Path):
@@ -154,6 +165,12 @@ class Store:
         for col in ("for_me", "polished"):          # v2 -> v3
             if col not in cols:
                 self.db.execute(f"ALTER TABLE units ADD COLUMN {col} INTEGER DEFAULT 0")
+        mcols = {r[1] for r in self.db.execute("PRAGMA table_info(messages)")}
+        if "quote" not in mcols:                    # replied-to message (JSON), set by source adapters
+            self.db.execute("ALTER TABLE messages ADD COLUMN quote TEXT")
+        pcols = {r[1] for r in self.db.execute("PRAGMA table_info(ark_pushes)")}
+        if "payload" not in pcols:                  # the @ARK item as first built, reused by retries
+            self.db.execute("ALTER TABLE ark_pushes ADD COLUMN payload TEXT")
         ccols = {r[1] for r in self.db.execute("PRAGMA table_info(channels)")}
         for col, kind in (("muted", "INTEGER"), ("chat_mode", "TEXT")):   # v3 -> v4
             if col not in ccols:
@@ -182,7 +199,8 @@ class Store:
         now, new_ids = int(time.time()), []
         for it in items:
             it.setdefault("account", "")
-            vals = [json.dumps(it.get(f), ensure_ascii=False) if f in ("labels", "flags") else it.get(f) for f in MSG_FIELDS]
+            vals = [json.dumps(it.get(f), ensure_ascii=False) if f in ("labels", "flags") or (f == "quote" and it.get(f))
+                    else it.get(f) for f in MSG_FIELDS]
             cur = self.q(f"INSERT OR IGNORE INTO messages({','.join(MSG_FIELDS)},collected_at) "
                          f"VALUES({','.join('?' * len(MSG_FIELDS))},?)", vals + [now])
             if cur.rowcount:

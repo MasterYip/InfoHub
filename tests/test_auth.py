@@ -79,7 +79,7 @@ class Auth(unittest.TestCase):
         self.assertEqual(self.req("GET", "/api/today", headers={"Cookie": "infohub_session=forged"})[0], 401)
         # writes must be same-origin, and the Host header must be known
         self.assertEqual(self.req("POST", "/api/poll", "{}", {**jar, "Origin": "https://evil.example"})[0], 403)
-        self.assertEqual(self.req("POST", "/api/poll", "{}", {**jar, "Origin": f"http://127.0.0.1:{self.port}"})[0], 200)
+        self.assertEqual(self.req("POST", "/api/poll", "{}", {**jar, "Origin": f"http://127.0.0.1:{self.port}"})[0], 202)
         self.assertEqual(self.req("GET", "/api/today", headers={**jar, "Host": "evil.example"})[0], 403)
         # API token for agents
         token = auth.add_token(self.cfg, "codex")

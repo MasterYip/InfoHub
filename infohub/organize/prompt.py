@@ -40,7 +40,8 @@ Output rules:
 - for_me: true when this concerns the hub's owner personally - addressed to them, assigned to them,
   something they must do or attend, or a direct reply to them. Use false for other people's business.
 - Never invent facts that are not in the messages.
-- In Watch chats, when a from_me=true message starts with @infohub (case-insensitive),
+- In Watch chats, when a from_me=true message has a line that starts with @infohub (case-insensitive;
+  a link or quote may come before it),
   create or update an open todo for that request, regardless of its message type.
   Include its message id and relevant
   surrounding messages, including the owner's follow-up clarifications. Summarize the

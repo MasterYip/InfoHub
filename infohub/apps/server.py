@@ -18,6 +18,11 @@ GET  /api/backups                   last verified backup, next due time, directo
 POST /api/backups                   queue a manual backup without blocking the dashboard
 GET  /api/settings                  editable settings + current values
 POST /api/settings                  {"ai.enabled": true, ...} -> config/settings.local.json
+                                    ("ark.token" is stored encrypted, apart from settings; null removes it)
+POST /api/ark/test                  check the ARK URL and Inbox push token (ping)
+POST /api/ark/push                  {"unit_id", "note"?} push one unit to the ARK Inbox
+POST /api/ark/status                {"unit_id"} refresh a pushed unit's ARK status
+GET  /api/ark/pushes                recent @ARK chat requests; POST /api/ark/retry {"id"} sends one again
 GET  /api/schedules                 user-authored assistant schedules
 POST /api/schedules                 create/update/delete a schedule
 GET  /api/brief?days=7&tags=        Markdown brief for agents
@@ -36,6 +41,7 @@ POST /api/unit/<id>                 update {status, title, add_tags, remove_tags
 POST /api/chat                      {"messages": [{role, content}]} -> assistant reply + changes
 POST /api/chat/stream               same input -> Server-Sent Events (delta/status/done) for live output
 POST /api/done | /api/teach | /api/poll
+GET  /api/poll                      background sync state and last result
 GET/POST /login, POST /logout     account login (see apps/auth.py); required once a user exists
 
 When hub.viewer.enabled is true, a separate listener serves an anonymous, read-only
@@ -67,6 +73,52 @@ from . import agent_api
 WEB = Path(__file__).resolve().parent / "web"
 WEB_SCRIPTS = ("marked.umd.js", "katex.min.js")
 _AI_KICK_LOCK = threading.Lock()
+
+
+class PollJob:
+    """One manual sync at a time; poll_fn must own its database connection."""
+
+    def __init__(self, cfg, poll_fn):
+        self.cfg, self.poll_fn = cfg, poll_fn
+        self.lock = threading.Lock()
+        self.state = {"status": "idle", "started_at": None, "finished_at": None,
+                      "result": None, "error": None}
+
+    def snapshot(self):
+        with self.lock:
+            return dict(self.state)
+
+    def start(self):
+        with self.lock:
+            if self.state["status"] != "running":
+                self.state = {"status": "running", "started_at": time.time(),
+                              "finished_at": None, "result": None, "error": None}
+                try:
+                    threading.Thread(target=self._run, name="infohub-sync", daemon=True).start()
+                except Exception as exc:
+                    self.state.update(status="failed", finished_at=time.time(), error=str(exc))
+            return dict(self.state)
+
+    def _run(self):
+        result, error = None, None
+        try:
+            result = dict(self.poll_fn())
+            result["ai_started"] = _kick_ai(self.cfg)
+            # Collectors report partial failures as nested results instead of raising.
+            def errors(value):
+                if isinstance(value, dict):
+                    for key, item in value.items():
+                        if key == "error" and item:
+                            yield str(item)
+                        elif isinstance(item, dict):
+                            yield from errors(item)
+            error = "; ".join(dict.fromkeys(errors(result))) or None
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {str(exc)[:200]}"
+        finally:
+            with self.lock:
+                self.state.update(status="failed" if error else "completed", result=result,
+                                  error=error, finished_at=time.time())
 
 
 def unit_edit_fields(body, current):
@@ -506,6 +558,7 @@ def search_all(store, text: str, limit: int = 60) -> dict:
 
 def serve(cfg, store, poll_fn):
     lock = threading.Lock()
+    poll_job = PollJob(cfg, poll_fn)
     tz = timezone(timedelta(hours=cfg["hub"]["timezone_offset_hours"]))
     d, acfg = cfg["hub"]["dashboard"], cfg["hub"]["auth"]
     hosts = {f"{h}:{d['port']}" for h in ("127.0.0.1", "localhost", d["bind"])} | set(d.get("allowed_hosts") or [])
@@ -604,6 +657,30 @@ def serve(cfg, store, poll_fn):
                 self._redirect("/login?next=" + quote(self.path, safe=""))
             return False
 
+        def _ark(self, path, body):
+            from . import ark
+            try:
+                if path == "/api/ark/test":
+                    result = ark.Client.from_config(cfg).ping()
+                    return self._send(200, {"ok": True, "label": result.get("label"), "user": result.get("user"),
+                                            "limits": result.get("limits")})
+                if path == "/api/ark/push":
+                    note = str(body.get("note") or "")[:4000]
+                    return self._send(200, ark.push_unit(cfg, store, int(body.get("unit_id") or 0), lock, note=note))
+                if path == "/api/ark/status":
+                    return self._send(200, ark.refresh_status(cfg, store, int(body.get("unit_id") or 0), lock))
+                if path == "/api/ark/retry":
+                    with lock:
+                        return self._send(200, {"ok": ark.retry_message(store, int(body.get("id") or 0))})
+            except ark.ArkError as exc:
+                status = 400 if exc.code == "ARK_NOT_CONFIGURED" else 502
+                return self._send(status, exc.as_dict())
+            except LookupError as exc:
+                return self._send(404, {"error": str(exc), "code": "NOT_FOUND"})
+            except (TypeError, ValueError) as exc:
+                return self._send(400, {"error": str(exc), "code": "INVALID"})
+            return self._send(404, {"error": "not found"})
+
         def _login_page(self, error="", nxt="/", code=200):
             page = auth.LOGIN_PAGE.replace("__NEXT__", html.escape(nxt, quote=True)).replace("__ERROR__", html.escape(error))
             self._send(code, page, "text/html; charset=utf-8")
@@ -616,6 +693,8 @@ def serve(cfg, store, poll_fn):
                 nxt = parse_qs(u.query).get("next", ["/"])[0]
                 return self._login_page(nxt=nxt)
             qs = {k: v[0] for k, v in parse_qs(u.query).items()}
+            if u.path == "/api/poll":
+                return self._send(200, poll_job.snapshot())
             tags = [t for t in qs.get("tags", "").split(",") if t]
             if u.path.startswith(agent_api.PREFIX):
                 with lock:
@@ -685,12 +764,18 @@ def serve(cfg, store, poll_fn):
                     from ..organize.providers import api_key
                     current.pop("ai.api_key", None)
                     saved = {k: v for k, v in saved.items() if k != "ai.api_key"}
+                    from . import ark
                     return self._send(200, {"editable": config_mod.EDITABLE, "values": current,
                                             "api_key_configured": bool(api_key(cfg["ai"])),
+                                            "ark_token": ark.token_info(),
                                             "saved": saved,
                                             "restart_needed_for": ["hub.poll_minutes", "ai.interval_minutes"]})
                 if u.path == "/api/schedules":
                     return self._send(200, store.schedules())
+                if u.path == "/api/ark/pushes":
+                    from . import ark
+                    return self._send(200, {"pushes": ark.pushes(store, int(qs.get("limit", 50))),
+                                            "configured": ark.configured(cfg)})
                 if u.path == "/api/agent-tasks":
                     from ..organize.agent_tasks import tasks
                     return self._send(200, tasks(store))
@@ -777,6 +862,10 @@ def serve(cfg, store, poll_fn):
             except json.JSONDecodeError:
                 return self._send(400, {"error": "bad json"})
             p = urlparse(self.path).path
+            if p == "/api/poll":
+                return self._send(202, poll_job.start())
+            if p.startswith("/api/ark/"):               # network calls to ARK run outside the global lock
+                return self._ark(p, body)
             if p == "/api/chat/stream":                 # Server-Sent Events: stream outside the global lock
                 from . import chat as chat_mod
                 self.send_response(200)
@@ -944,7 +1033,12 @@ def serve(cfg, store, poll_fn):
                     return self._send(202, {"queued": queued, **backups.status()})
                 elif p == "/api/settings":
                     from .. import config as config_mod
+                    from . import ark
+                    token_info = None
                     try:
+                        if "ark.token" in body:
+                            token = body.pop("ark.token")
+                            token_info = ark.clear_token() if token is None else ark.save_token(token)
                         saved = config_mod.write_settings(body)
                     except ValueError as exc:
                         return self._send(400, {"error": str(exc)})
@@ -964,6 +1058,8 @@ def serve(cfg, store, poll_fn):
                         node[parts[-1]] = value
                     if "agent_tasks.enabled" in body:
                         cfg["agent_tasks"]["enabled_since"] = saved.get("agent_tasks.enabled_since", 0)
+                    if "ark.mentions" in body:
+                        cfg.setdefault("ark", {})["mentions_since"] = saved.get("ark.mentions_since", 0)
                     rescan = None
                     if "me.names" in body:
                         # A changed name list must affect messages and units that are already stored.
@@ -971,6 +1067,7 @@ def serve(cfg, store, poll_fn):
                         rescan = units_mod.apply_me_names(store, cfg["me"]["names"])
                     saved = {k: v for k, v in saved.items() if k != "ai.api_key"}
                     return self._send(200, {"ok": True, "saved": saved, "rescan": rescan,
+                                            "ark_token": token_info or ark.token_info(),
                                             "note": "Backup settings apply immediately; restart for sync/AI interval changes."})
                 elif p == "/api/schedules":
                     try:
@@ -987,10 +1084,6 @@ def serve(cfg, store, poll_fn):
                 elif p == "/api/chat":
                     from . import chat as chat_mod
                     return self._send(200, chat_mod.chat(cfg, store, body.get("messages") or []))
-                elif p == "/api/poll":
-                    result = poll_fn()
-                    result["ai_started"] = _kick_ai(cfg)
-                    return self._send(200, result)
                 else:
                     return self._send(404, {"error": "not found"})
             self._send(200, {"ok": True})

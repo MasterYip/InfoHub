@@ -39,17 +39,22 @@ def queue_owner_requests(cfg, store):
     for message in rows:
         if not instruction(message):
             continue
-        now, sid = int(time.time()), message["segment_id"]
-        store.q("INSERT OR IGNORE INTO agent_organize_requests VALUES(?,?)", (message["id"], sid))
-        store.q("UPDATE segments SET closed=1,ai_done=0,updated_at=? WHERE id=?", (now, sid))
-        store.q("""INSERT INTO jobs(kind,ref_id,status,created_at,updated_at,not_before)
-            VALUES('segment',?,'pending',?,?,0) ON CONFLICT(kind,ref_id) DO UPDATE SET
-            status=CASE WHEN jobs.status IN ('done','failed') THEN 'pending' ELSE jobs.status END,
-            not_before=CASE WHEN jobs.status IN ('done','failed') THEN 0 ELSE jobs.not_before END,
-            updated_at=excluded.updated_at""", (sid, now, now))
+        request_organize(store, message["id"], message["segment_id"])
         queued += 1
     store.db.commit()
     return queued
+
+
+def request_organize(store, message_id, segment_id):
+    """Close the request's segment and put it at the front of the AI queue (@infohub and @ARK)."""
+    now = int(time.time())
+    store.q("INSERT OR IGNORE INTO agent_organize_requests VALUES(?,?)", (message_id, segment_id))
+    store.q("UPDATE segments SET closed=1,ai_done=0,updated_at=? WHERE id=?", (now, segment_id))
+    store.q("""INSERT INTO jobs(kind,ref_id,status,created_at,updated_at,not_before)
+        VALUES('segment',?,'pending',?,?,0) ON CONFLICT(kind,ref_id) DO UPDATE SET
+        status=CASE WHEN jobs.status IN ('done','failed') THEN 'pending' ELSE jobs.status END,
+        not_before=CASE WHEN jobs.status IN ('done','failed') THEN 0 ELSE jobs.not_before END,
+        updated_at=excluded.updated_at""", (segment_id, now, now))
 
 
 def urgent_pending(store):

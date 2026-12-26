@@ -6,6 +6,10 @@ profile (one app + OAuth login per organization). One-time per machine and organ
     lark-cli --profile <profile> auth login --domain im,calendar,task,contact
 Chats are listed by recent activity; a poll walks them in that order and stops after
 `stop_after_quiet` chats in a row with nothing new.
+
+Your own messages are recognized by account id: the logged-in user's open_id from
+`lark-cli contact +get-user --as user` (cached per organization for a day), or an explicit
+`owner_id` in the account entry. Display names are never used for this.
 """
 from __future__ import annotations
 
@@ -75,6 +79,35 @@ def run(cfg, account: dict | None, *args, timeout=120) -> dict:
     return data
 
 
+OWNER_TTL = 86400
+
+
+def owner_id(cfg, store, account: dict) -> str:
+    """open_id of the user logged in to this organization's lark-cli profile ('' if unknown)."""
+    if account.get("owner_id"):
+        return str(account["owner_id"])
+    key = f"lark_owner:{account['name']}"
+    row = store.q("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    cached = {}
+    if row and row[0]:
+        try:
+            cached = json.loads(row[0])
+        except ValueError:
+            cached = {}
+    if cached.get("id") and time.time() - int(cached.get("at") or 0) < OWNER_TTL:
+        return cached["id"]
+    try:
+        data = run(cfg, account, "contact", "+get-user", "--as", "user", timeout=60)
+        found = ((data.get("data") or {}).get("user") or {}).get("open_id") or ""
+    except (LarkError, subprocess.SubprocessError, OSError):
+        found = ""
+    if found:
+        store.q("INSERT OR REPLACE INTO meta VALUES(?,?)", (key, json.dumps({"id": found, "at": int(time.time())})))
+        store.db.commit()
+        return found
+    return cached.get("id") or ""
+
+
 def _tz(cfg):
     return timezone(timedelta(hours=cfg["hub"]["timezone_offset_hours"]))
 
@@ -112,6 +145,11 @@ def poll_account(cfg, store, overrides, account: dict, now=None) -> tuple[dict, 
     since = store.cursor(key) or now - int(cfg["hub"]["initial_backfill_hours"]) * 3600
     start_iso = datetime.fromtimestamp(since - 180, tz).isoformat(timespec="seconds")
     all_chats = chats(cfg, account)
+    me = owner_id(cfg, store, account)
+    if me:
+        store.q("UPDATE messages SET from_me=1 WHERE source='lark' AND account=? AND sender=? AND coalesce(from_me,0)=0",
+                (acct, me))
+        store.db.commit()
     muted = set()
     if scfg["ignore"].get("muted"):
         try:
@@ -134,6 +172,8 @@ def poll_account(cfg, store, overrides, account: dict, now=None) -> tuple[dict, 
         else:
             plan.append((c, name, policy, is_group))
     newest, quiet, new_ids = since, 0, []
+    # Release channel writes before waiting for remote message fetches.
+    store.db.commit()
     batch = int(scfg.get("parallel", 4))
     with ThreadPoolExecutor(max_workers=batch) as pool:
         for i in range(0, len(plan), batch):  # walk in activity order, stop when it goes quiet
@@ -153,6 +193,9 @@ def poll_account(cfg, store, overrides, account: dict, now=None) -> tuple[dict, 
                           "channel_name": name, "is_group": is_group, "sender": snd.get("id"), "sender_name": snd.get("name"),
                           "sent_at": sent, "kind": m.get("msg_type"), "text": text, "link": m.get("message_app_link"),
                           "mentions_me": mentions_me(text, cfg["me"]["names"]), "policy": policy,
+                          # Other people's messages keep from_me unset (NULL), as before.
+                          "from_me": 1 if me and snd.get("id") == me else None,
+                          "quote": {"message_id": m["reply_to"]} if m.get("reply_to") else None,
                           "flags": flags(text, m.get("msg_type") or "", sent, tzh)}
                     items.append(classify(it, cfg["rules"], scfg, overrides))
                 store.upsert_channel("lark", acct, c["chat_id"], name, is_group, policy, None,

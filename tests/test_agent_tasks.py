@@ -102,6 +102,15 @@ class AgentTasks(unittest.TestCase):
         self.message(sent_at=999)
         self.assertEqual(tasks.collect(self.cfg, self.store), 2)
 
+    def test_infohub_on_a_later_line_keeps_the_lines_before_it(self):
+        text = "https://github.com/Robotic-Agent/PEAR-eLite\n@infohub 放到参考文献，并和我们的对比"
+        self.assertEqual(tasks.request_text(text),
+                         "https://github.com/Robotic-Agent/PEAR-eLite\n放到参考文献，并和我们的对比")
+        self.assertEqual(tasks.instruction({"from_me": 1, "text": text}), tasks.request_text(text))
+        self.assertIsNone(tasks.request_text("see https://x.y and ask @infohub later"))
+        self.assertIsNone(tasks.request_text("> @infohub run"))
+        self.assertIsNone(tasks.instruction({"from_me": 0, "text": text}))
+
     def test_owner_requests_accept_all_message_types_in_organizer_queue_and_cards(self):
         from infohub.organize import prompt
         for kind in ("text", "link/file", "image", "voice", "video", "card", "sticker", "system", "other"):

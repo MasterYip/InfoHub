@@ -34,6 +34,8 @@ from .sources import discover as discover_sources
 from .store import Store
 from .sync.runner import sync_once
 
+_CYCLE_LOCK = threading.Lock()
+
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
@@ -51,6 +53,21 @@ def guarded(store, layer, name, fn):
 
 
 def cycle(cfg, store) -> dict:
+    # Scheduled and manual sync share source cursors and must not overlap.
+    with _CYCLE_LOCK:
+        return _cycle(cfg, store)
+
+
+def poll_cycle(cfg) -> dict:
+    """Manual sync owns a connection, separate from dashboard requests."""
+    store = Store(cfg["hub"]["database"])
+    try:
+        return cycle(cfg, store)
+    finally:
+        store.db.close()
+
+
+def _cycle(cfg, store) -> dict:
     """Layer 1 then the deterministic parts of Layers 2 and 3. Each step is isolated."""
     out = {"sync": guarded(store, "sync", "all", lambda: sync_once(cfg, store))}
     out["organize"] = guarded(store, "organize", "rules", lambda: rule_organizer.run(cfg, store))
@@ -277,8 +294,10 @@ def main():
         threading.Thread(target=schedule_loop, daemon=True, name="infohub-scheduler").start()
         from .organize.agent_tasks import loop as agent_task_loop
         threading.Thread(target=agent_task_loop, args=(cfg,), daemon=True, name="infohub-agent-tasks").start()
+        from .apps.ark import loop as ark_loop
+        threading.Thread(target=ark_loop, args=(cfg,), daemon=True, name="infohub-ark").start()
     web_store = Store(cfg["hub"]["database"])
-    serve(cfg, web_store, lambda: cycle(cfg, web_store))
+    serve(cfg, web_store, lambda: poll_cycle(cfg))
 
 
 if __name__ == "__main__":

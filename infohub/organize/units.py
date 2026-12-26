@@ -174,8 +174,8 @@ def _rows(store, rows, stats=None) -> list[dict]:
         JOIN messages m ON m.id=um.message_id WHERE um.unit_id IN ({placeholders})
         AND m.from_me=1 AND m.policy='watch'
         AND NOT EXISTS(SELECT 1 FROM agent_tasks a WHERE a.message_id=m.id AND a.status='deleted')
-        AND lower(ltrim(m.text)) LIKE '@infohub%' ORDER BY m.id""", tuple(tags)):
-        if MENTION.match(row["text"] or ""):
+        AND lower(m.text) LIKE '%@infohub%' ORDER BY m.id""", tuple(tags)):
+        if MENTION.search(row["text"] or ""):
             agents.setdefault(row["unit_id"], {"message_id": row["message_id"], "status": "not_queued"})
     for row in store.q(f"""SELECT DISTINCT coalesce(um.unit_id,t.unit_id) linked_unit,
         t.unit_id,t.id,t.message_id,t.status,t.thread_id,t.error,t.updated_at FROM agent_tasks t
@@ -184,8 +184,13 @@ def _rows(store, rows, stats=None) -> list[dict]:
         meta = {k: row[k] for k in row.keys() if k != "linked_unit"}
         agents[row["linked_unit"]] = meta
         agents[row["unit_id"]] = meta
+    ark = {r["unit_id"]: {"status": r["status"], "ark_status": r["ark_status"], "web_url": r["web_url"],
+                          "pushed_at": r["pushed_at"], "error": r["error"]}
+           for r in store.q(f"SELECT * FROM ark_pushes WHERE unit_id IN ({placeholders}) AND ref LIKE 'unit:%'", tuple(tags))}
     for d in data:
         d.update(stats.get(d["id"], {}))
+        if d["id"] in ark:
+            d["ark"] = ark[d["id"]]
         first_at, last_at = evidence_times.get(d["id"], (None, None))
         d["first_activity_at"] = first_at
         d["last_evidence_at"] = last_at
