@@ -193,24 +193,32 @@ export function unitCard(unit, opts = {}) {
     );
   }
   if (unit.status === "open" && unit.kind !== "digest") {
+    const settleStatus = async (nextStatus) => {
+      const btns = [...acts.querySelectorAll("button")];
+      btns.forEach((b) => { b.disabled = true; });
+      const hideImmediately = !!box.closest?.("[data-today-grid]");
+      box.classList.add("is-settling");
+      if (hideImmediately) box.hidden = true;
+      try {
+        await api(`/api/unit/${unit.id}?minimal=1`, { status: nextStatus });
+        onRefresh?.();
+      } catch (err) {
+        if (hideImmediately) box.hidden = false;
+        box.classList.remove("is-settling");
+        btns.forEach((b) => { b.disabled = false; });
+        setStatusText(err?.message || String(err));
+      }
+    };
     acts.appendChild(el("button", {
       type: "button",
       class: "b",
-      onclick: async (e) => {
-        e.currentTarget.disabled = true;
-        await api(`/api/unit/${unit.id}`, { status: "done" });
-        onRefresh?.();
-      },
+      onclick: () => settleStatus("done"),
     }, _t("✓ Done")));
     acts.appendChild(el("button", {
       type: "button",
       class: "b",
       title: _t("Not relevant to me — hide it"),
-      onclick: async (e) => {
-        e.currentTarget.disabled = true;
-        await api(`/api/unit/${unit.id}`, { status: "dropped" });
-        onRefresh?.();
-      },
+      onclick: () => settleStatus("dropped"),
     }, _t("⊘ Ignore")));
   }
   acts.appendChild(el("button", {

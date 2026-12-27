@@ -235,7 +235,14 @@ func (s *Service) CreateUnit(ctx context.Context, in CreateUnitInput) (int64, er
 // UpdateUnit validates and applies field updates, type reclassification, tag edits,
 // for_me pinning, and cycle-checked parent linking inside one transaction.
 func (s *Service) UpdateUnit(ctx context.Context, uid int64, patch UnitPatch) error {
-	return s.st.DB().WriteTx(ctx, func(q sqlitedb.Querier) error {
+	beforeGen := s.st.WriteGen()
+	var (
+		mutated      bool
+		scalarOnly   = true
+		trimmedTitle string
+		updatedAt    int64
+	)
+	err := s.st.DB().WriteTx(ctx, func(q sqlitedb.Querier) error {
 		row, ok, err := sqlitedb.QueryOne(ctx, q, "SELECT id, start_at, end_at FROM units WHERE id=?", uid)
 		if err != nil {
 			return err
@@ -255,6 +262,7 @@ func (s *Service) UpdateUnit(ctx context.Context, uid int64, patch UnitPatch) er
 			if t == "" {
 				return fmt.Errorf("%w: title cannot be empty", ErrInvalid)
 			}
+			trimmedTitle = t
 			sets = append(sets, "title=?")
 			args = append(args, t)
 		}
@@ -338,6 +346,7 @@ func (s *Service) UpdateUnit(ctx context.Context, uid int64, patch UnitPatch) er
 			filteredAdd = append(filteredAdd, t)
 		}
 		if kind != "" {
+			scalarOnly = false
 			if !IsValidKind(kind) {
 				return fmt.Errorf("%w: invalid kind %q", ErrInvalid, kind)
 			}
@@ -352,33 +361,45 @@ func (s *Service) UpdateUnit(ctx context.Context, uid int64, patch UnitPatch) er
 		}
 
 		if len(sets) > 0 {
+			updatedAt = time.Now().Unix()
 			sets = append(sets, "updated_at=?")
-			args = append(args, time.Now().Unix(), uid)
+			args = append(args, updatedAt, uid)
 			if _, err := q.ExecContext(ctx,
 				"UPDATE units SET "+strings.Join(sets, ", ")+" WHERE id=?", args...); err != nil {
 				return err
 			}
+			mutated = true
 		}
 		if patch.ClearForMe {
+			scalarOnly = false
+			mutated = true
 			if err := SetForMeTx(ctx, q, uid, nil); err != nil {
 				return err
 			}
 		} else if patch.ForMe != nil {
+			scalarOnly = false
+			mutated = true
 			if err := SetForMeTx(ctx, q, uid, patch.ForMe); err != nil {
 				return err
 			}
 		}
 		if len(filteredAdd) > 0 {
+			scalarOnly = false
+			mutated = true
 			if err := AddTagsTx(ctx, q, uid, filteredAdd); err != nil {
 				return err
 			}
 		}
 		if len(patch.RemoveTags) > 0 {
+			scalarOnly = false
+			mutated = true
 			if err := RemoveTagsTx(ctx, q, uid, patch.RemoveTags); err != nil {
 				return err
 			}
 		}
 		if patch.ParentID != nil && *patch.ParentID > 0 {
+			scalarOnly = false
+			mutated = true
 			ok, err := LinkTx(ctx, q, *patch.ParentID, uid, "part_of")
 			if err != nil {
 				return err
@@ -389,6 +410,56 @@ func (s *Service) UpdateUnit(ctx context.Context, uid int64, patch UnitPatch) er
 		}
 		return nil
 	})
+	if err != nil || !mutated {
+		return err
+	}
+	if !scalarOnly {
+		s.cache.Invalidate()
+		return nil
+	}
+	afterGen := s.st.WriteGen()
+	s.cache.PatchUnitScalar(ctx, uid, beforeGen, afterGen, func(u *UnitRec) {
+		if patch.Title != nil {
+			u.Title = trimmedTitle
+			u.TitleLower = strings.ToLower(trimmedTitle)
+		}
+		if patch.Summary != nil {
+			sv := *patch.Summary
+			u.Summary = &sv
+			u.SummaryLower = strings.ToLower(sv)
+		}
+		if patch.Status != nil {
+			u.Status = *patch.Status
+		}
+		if patch.Priority != nil {
+			if *patch.Priority == "" {
+				u.Priority = nil
+			} else {
+				pv := *patch.Priority
+				u.Priority = &pv
+			}
+		}
+		if patch.ClearDue {
+			u.DueAt = nil
+		} else if patch.DueAt != nil {
+			dv := *patch.DueAt
+			u.DueAt = &dv
+		}
+		if patch.ClearStart {
+			u.StartAt = nil
+		} else if patch.StartAt != nil {
+			sv := *patch.StartAt
+			u.StartAt = &sv
+		}
+		if patch.ClearEnd {
+			u.EndAt = nil
+		} else if patch.EndAt != nil {
+			ev := *patch.EndAt
+			u.EndAt = &ev
+		}
+		u.UpdatedAt = updatedAt
+	})
+	return nil
 }
 
 // AddTagsTx normalizes and inserts tags for uid inside an active transaction.

@@ -231,7 +231,17 @@ func (a *App) handleUnitPost(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
-	a.invalidate()
+	// UpdateUnit already patches the immutable SnapshotCache in-place for scalar
+	// edits (or invalidates it for structural edits); clear only the HTTP cache.
+	a.cache.clear()
+	if r.URL.Query().Get("minimal") == "1" {
+		resp := map[string]any{"ok": true, "id": id}
+		if patch.Status != nil {
+			resp["status"] = *patch.Status
+		}
+		writeJSON(w, r, http.StatusOK, resp)
+		return
+	}
 	u, err := a.Organize.GetUnit(r.Context(), id, 1, false)
 	if err != nil {
 		writeDomainError(w, err)

@@ -709,6 +709,65 @@ func TestReadLatencyUnder10msOn2000Units(t *testing.T) {
 
 func strPtr(s string) *string { return &s }
 
+func TestUpdateUnitScalarPatchesSnapshotWithoutRebuild(t *testing.T) {
+	svc, _, _ := newTestService(t)
+	ctx := context.Background()
+	uid, err := svc.CreateUnit(ctx, organize.CreateUnitInput{
+		Kind:   "todo",
+		Title:  "Submit report",
+		Status: "open",
+		ForMe:  true,
+		Origin: "user",
+	})
+	if err != nil {
+		t.Fatalf("CreateUnit: %v", err)
+	}
+	// Warm the snapshot.
+	openBefore, snapBefore, err := svc.QueryRows(ctx, organize.UnitFilter{Statuses: []string{"open"}})
+	if err != nil || len(openBefore) != 1 {
+		t.Fatalf("initial QueryRows(open) = %d, err=%v", len(openBefore), err)
+	}
+	// Scalar status update must patch in-place without invalidating the snapshot.
+	if err := svc.UpdateUnit(ctx, uid, organize.UnitPatch{Status: strPtr("done")}); err != nil {
+		t.Fatalf("UpdateUnit(status=done): %v", err)
+	}
+	openAfter, snapAfter, err := svc.QueryRows(ctx, organize.UnitFilter{Statuses: []string{"open"}})
+	if err != nil || len(openAfter) != 0 {
+		t.Fatalf("after done QueryRows(open) = %d, err=%v", len(openAfter), err)
+	}
+	if snapAfter.BuiltAt != snapBefore.BuiltAt || snapAfter.WriteGen != snapBefore.WriteGen+1 {
+		t.Fatalf("expected in-place snapshot patch (BuiltAt %d->%d, WriteGen %d->%d)",
+			snapBefore.BuiltAt, snapAfter.BuiltAt, snapBefore.WriteGen, snapAfter.WriteGen)
+	}
+	if snapAfter.Units[uid].Status != "done" {
+		t.Fatalf("patched unit status = %q, want done", snapAfter.Units[uid].Status)
+	}
+	// Verify original immutable snapshot was NOT mutated.
+	if snapBefore.Units[uid].Status != "open" {
+		t.Fatalf("previous immutable snapshot mutated: status = %q", snapBefore.Units[uid].Status)
+	}
+	doneAfter, _, err := svc.QueryRows(ctx, organize.UnitFilter{Statuses: []string{"done"}})
+	if err != nil || len(doneAfter) != 1 || doneAfter[0].Status != "done" {
+		t.Fatalf("after done QueryRows(done) = %v, err=%v", doneAfter, err)
+	}
+	// Scalar title update reflects immediately including TitleLower search.
+	if err := svc.UpdateUnit(ctx, uid, organize.UnitPatch{Title: strPtr("Submit Final Report")}); err != nil {
+		t.Fatalf("UpdateUnit(title): %v", err)
+	}
+	matched, _, err := svc.QueryRows(ctx, organize.UnitFilter{Q: "final report", Statuses: []string{"done"}})
+	if err != nil || len(matched) != 1 {
+		t.Fatalf("after title patch QueryRows(query) = %d, err=%v", len(matched), err)
+	}
+	// Structural tag update still invalidates and rebuilds cleanly.
+	if err := svc.UpdateUnit(ctx, uid, organize.UnitPatch{AddTags: []string{"project:alpha"}}); err != nil {
+		t.Fatalf("UpdateUnit(add_tags): %v", err)
+	}
+	tagged, _, err := svc.QueryRows(ctx, organize.UnitFilter{Tags: []string{"project:alpha"}, Statuses: []string{"done"}})
+	if err != nil || len(tagged) != 1 {
+		t.Fatalf("after tag update QueryRows(tag) = %d, err=%v", len(tagged), err)
+	}
+}
+
 func writeFileHelper(path, content string) error {
 	return os.WriteFile(path, []byte(content), 0o600)
 }

@@ -58,6 +58,7 @@
 .it.P2 { border-left-color: var(--sem-info-solid); }
 .it.mine { border-left-color: var(--amber); }
 .it.done { opacity: .6; }
+.it.is-settling, .unit-card.is-settling { opacity: .35; pointer-events: none; transition: opacity 0.12s ease; }
 .it .meta {
   display: flex;
   align-items: center;

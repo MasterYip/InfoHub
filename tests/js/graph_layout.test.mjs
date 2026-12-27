@@ -6,7 +6,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 const { GRAPH_DEF, GRAPH_RANGE, graphControl } = await import("../../web/js/state.js");
-const { createGraphPointerController, graphLabelLayout, graphPhysicsStep, graphWrapTitle, messageRadius } = await import("../../web/js/views/graph.js");
+const { createGraphPointerController, graphLabelLayout, graphPhysicsStep, graphWrapTitle, messageRadius, renderGraph } = await import("../../web/js/views/graph.js");
 
 const makeNode = (id, x, y, extra = {}) => ({
   id,
@@ -315,5 +315,109 @@ describe("ARK-aligned graph right-click drag pan", () => {
     ctrl.onMouseDown({ button: 0, clientX: 120, clientY: 115 });
     ctrl.onMouseUp({ button: 0, clientX: 121, clientY: 116 });
     assert.deepEqual(opened, [9]);
+  });
+
+  it("renderGraph populates edges and draws edge lines without ReferenceError (including drag rebind)", async () => {
+    const strokes = [];
+    const lines = [];
+    const savedGlobals = {
+      document: globalThis.document,
+      window: globalThis.window,
+      ResizeObserver: globalThis.ResizeObserver,
+      getComputedStyle: globalThis.getComputedStyle,
+      requestAnimationFrame: globalThis.requestAnimationFrame,
+      cancelAnimationFrame: globalThis.cancelAnimationFrame,
+    };
+    const makeEl = (tag) => {
+      const node = {
+        nodeType: 1,
+        tagName: tag.toUpperCase(),
+        children: [],
+        style: {},
+        attrs: new Map(),
+        className: "",
+        textContent: "",
+        isConnected: true,
+        clientWidth: 800,
+        clientHeight: 600,
+        appendChild(c) { if (c) this.children.push(c); return c; },
+        append(...items) { for (const c of items) if (c) this.appendChild(c); },
+        setAttribute(k, v) {
+          this.attrs.set(k, String(v));
+          if (k === "class") this.className = String(v);
+        },
+        getAttribute(k) { return this.attrs.get(k) || null; },
+        addEventListener() {},
+        removeEventListener() {},
+        getBoundingClientRect() { return { left: 0, top: 0, width: 800, height: 600 }; },
+        getContext() {
+          return {
+            setTransform() {},
+            clearRect() {},
+            save() {},
+            restore() {},
+            translate() {},
+            scale() {},
+            beginPath() {},
+            moveTo(x, y) { lines.push(["M", x, y]); },
+            lineTo(x, y) { lines.push(["L", x, y]); },
+            arc() {},
+            fill() {},
+            stroke() { strokes.push(this.strokeStyle); },
+            strokeText() {},
+            fillText() {},
+            measureText(s) { return { width: s.length * 7 }; },
+          };
+        },
+      };
+      return node;
+    };
+    const fakeDoc = {
+      documentElement: { getAttribute: () => "light" },
+      createElement: (tag) => makeEl(tag),
+      createTextNode: (t) => ({ textContent: String(t), nodeType: 3 }),
+      querySelectorAll: () => [],
+      hidden: false,
+    };
+    let capturedRaf = null;
+    globalThis.document = fakeDoc;
+    globalThis.window = { addEventListener() {}, removeEventListener() {} };
+    globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+    globalThis.getComputedStyle = () => ({ getPropertyValue: () => "" });
+    globalThis.requestAnimationFrame = (fn) => { capturedRaf = fn; return 1; };
+    globalThis.cancelAnimationFrame = () => {};
+
+    const ac = new AbortController();
+    try {
+      const container = makeEl("div");
+      const graphData = {
+        nodes: [
+          { id: 1, title: "Parent", kind: "topic", status: "open", seed: true, n_messages: 10 },
+          { id: 2, title: "Child", kind: "todo", status: "open", seed: true, n_messages: 5 },
+        ],
+        edges: [{ source: 1, target: 2, relation: "part_of" }],
+        matched_count: 2,
+        context_count: 0,
+      };
+      await renderGraph(container, {
+        t: (s, vars = {}) => s.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? ""),
+        kindName: (k) => k,
+        api: async () => graphData,
+        openUnit() {},
+        showUnitMenu() {},
+        signal: ac.signal,
+      }, { query: "limit=10", context: false });
+
+      assert.ok(capturedRaf, "renderGraph must schedule animation loop");
+      capturedRaf(16);
+      assert.ok(lines.some(([op]) => op === "M") && lines.some(([op]) => op === "L"), "edge moveTo/lineTo must run");
+      assert.ok(strokes.includes("rgba(15,23,42,.16)"), "edge stroke must be drawn in light theme");
+      const host = container.children.find((c) => c.className === "graph-host");
+      const countEl = host.children.find((c) => c.className === "graph-count");
+      assert.match(countEl.textContent, /2 matches · 1 links/);
+    } finally {
+      ac.abort();
+      Object.assign(globalThis, savedGlobals);
+    }
   });
 });
