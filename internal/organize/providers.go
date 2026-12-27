@@ -75,7 +75,7 @@ func httpClientForProxy(ai map[string]any) *http.Client {
 	if key == "" {
 		key = "direct"
 	}
-	timeoutSec := float64(180)
+	timeoutSec := float64(0)
 	if v, ok := asFloat(ai["timeout_seconds"]); ok && v > 0 {
 		timeoutSec = v
 	}

@@ -217,7 +217,7 @@ input[type="checkbox"] {
 }
 select, option { background: var(--input-bg); color: var(--ink); }
 
-/* Buttons */
+/* Buttons (aligned with ARK-Studio button & typography scale) */
 .btn, button.b, a.b {
   display: inline-flex;
   align-items: center;
@@ -228,18 +228,24 @@ select, option { background: var(--input-bg); color: var(--ink); }
   border-radius: var(--radius-sm);
   background: var(--btn);
   color: var(--btn-ink);
+  font-family: var(--font-sans);
   font-size: var(--fs-sm);
   font-weight: var(--fw-medium);
+  line-height: 1;
   white-space: nowrap;
   border: 1px solid transparent;
   transition: background var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease), transform var(--motion-fast) var(--motion-ease);
 }
 .btn:hover, button.b:hover, a.b:hover { background: var(--btn-hover); text-decoration: none; }
 .btn:active, button.b:active { transform: scale(.97); }
-.btn.sm { height: 24px; padding: 0 8px; font-size: var(--fs-xs); }
 .btn.ghost { background: transparent; border-color: var(--line); color: var(--sub); }
 .btn.ghost:hover { color: var(--ink); background: var(--card2); border-color: var(--input-border); }
-.btn.primary, .primary-btn {
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn.primary:hover { filter: brightness(1.07); text-decoration: none; }
+.btn.danger { background: var(--sem-error-bg); color: var(--sem-error); border-color: var(--sem-error-border); }
+.btn.danger:hover { background: var(--sem-error-solid); color: var(--sem-on-error); }
+.btn.sm { height: 24px; padding: 0 8px; border-radius: var(--radius-sm); font-size: var(--fs-xs); font-weight: var(--fw-medium); }
+.primary-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -249,14 +255,14 @@ select, option { background: var(--input-bg); color: var(--ink); }
   border-radius: var(--radius-md);
   background: var(--accent);
   color: var(--accent-ink);
+  font-family: var(--font-sans);
   font-size: var(--fs-ui);
-  font-weight: var(--fw-semibold);
+  font-weight: var(--fw-medium);
+  line-height: 1;
   white-space: nowrap;
   border: 1px solid transparent;
 }
-.btn.primary:hover, .primary-btn:hover { filter: brightness(1.07); text-decoration: none; }
-.btn.danger { background: var(--sem-error-bg); color: var(--sem-error); border-color: var(--sem-error-border); }
-.btn.danger:hover { background: var(--sem-error-solid); color: var(--sem-on-error); }
+.primary-btn:hover { filter: brightness(1.07); text-decoration: none; }
 button.b.ok-btn { background: var(--sem-ok-bg); color: var(--sem-ok); border-color: var(--sem-ok-border); }
 .btn:disabled, button.b:disabled, .primary-btn:disabled { opacity: .5; cursor: not-allowed; }
 .ghost-btn {
@@ -269,7 +275,10 @@ button.b.ok-btn { background: var(--sem-ok-bg); color: var(--sem-ok); border-col
   border-radius: var(--radius-md);
   border: 1px solid var(--line);
   color: var(--sub);
+  font-family: var(--font-sans);
   font-size: var(--fs-ui);
+  font-weight: var(--fw-medium);
+  line-height: 1;
   background: var(--lane);
 }
 .ghost-btn:hover { color: var(--ink); border-color: var(--input-border); background: var(--card2); }

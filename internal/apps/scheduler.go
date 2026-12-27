@@ -153,9 +153,8 @@ func (s *Scheduler) Step(ctx context.Context) (int, error) {
 		ran++
 		status := "ok"
 		errMsg := ""
-		runCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
-		_, rerr := s.Runner.Chat(runCtx, []ChatMessage{{Role: "user", Content: sc.Prompt}})
-		cancel()
+		// Run scheduled prompts without an artificial deadline; cancellation follows server shutdown ctx.
+		_, rerr := s.Runner.Chat(ctx, []ChatMessage{{Role: "user", Content: sc.Prompt}})
 		if rerr != nil {
 			status = "error"
 			errMsg = rerr.Error()

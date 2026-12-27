@@ -11,14 +11,46 @@ import { closeUnitCards, openUnit } from "./float-card.js";
 import { editUnit } from "./unit-edit.js";
 
 let activeMenu = null;
+let activeResizeObserver = null;
 let afterActionHandler = null;
 let listenersBound = false;
+
+export function clampFixedRect({ x, y, width, height, viewportWidth, viewportHeight, pad = 8 }) {
+  const maxLeft = Math.max(pad, viewportWidth - width - pad);
+  const maxTop = Math.max(pad, viewportHeight - height - pad);
+  return {
+    left: Math.max(pad, Math.min(x, maxLeft)),
+    top: Math.max(pad, Math.min(y, maxTop)),
+  };
+}
+
+function clampMenuToViewport(menu, anchorX = null, anchorY = null) {
+  if (!menu) return;
+  const bounds = menu.getBoundingClientRect();
+  const vw = globalThis.innerWidth || 1024;
+  const vh = globalThis.innerHeight || 768;
+  const x = anchorX ?? (Number.isFinite(parseFloat(menu.style.left)) ? parseFloat(menu.style.left) : bounds.left);
+  const y = anchorY ?? (Number.isFinite(parseFloat(menu.style.top)) ? parseFloat(menu.style.top) : bounds.top);
+  const { left, top } = clampFixedRect({
+    x,
+    y,
+    width: bounds.width,
+    height: bounds.height,
+    viewportWidth: vw,
+    viewportHeight: vh,
+    pad: 8,
+  });
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+}
 
 export function setMenuRefreshHandler(fn) {
   afterActionHandler = typeof fn === "function" ? fn : null;
 }
 
 export function closeUnitMenu() {
+  activeResizeObserver?.disconnect();
+  activeResizeObserver = null;
   activeMenu?.remove();
   activeMenu = null;
 }
@@ -82,7 +114,8 @@ export function showUnitMenu(e, unit, { onRefresh } = {}) {
     addItem(_t('Detect "for me" automatically'), () => mutate({ for_me: null }));
   }
   menu.appendChild(el("div", { class: "unit-menu-sep" }));
-  arkMenuItem(menu, unit);
+  const reposition = () => clampMenuToViewport(menu);
+  arkMenuItem(menu, unit, { onLayoutChange: reposition });
   menu.appendChild(el("div", { class: "unit-menu-sep" }));
   addItem(_t("Copy link"), async () => {
     const url = new URL(globalThis.location.href);
@@ -100,11 +133,11 @@ export function showUnitMenu(e, unit, { onRefresh } = {}) {
   menu.appendChild(errorBox);
   document.body.appendChild(menu);
 
-  const bounds = menu.getBoundingClientRect();
-  const vw = globalThis.innerWidth || 1024;
-  const vh = globalThis.innerHeight || 768;
-  menu.style.left = `${Math.max(8, Math.min(e.clientX, vw - bounds.width - 8))}px`;
-  menu.style.top = `${Math.max(8, Math.min(e.clientY, vh - bounds.height - 8))}px`;
+  clampMenuToViewport(menu, e.clientX, e.clientY);
+  if (typeof ResizeObserver === "function") {
+    activeResizeObserver = new ResizeObserver(() => clampMenuToViewport(menu));
+    activeResizeObserver.observe(menu);
+  }
   menu.querySelector("button")?.focus();
 
   menu.onkeydown = (ev) => {

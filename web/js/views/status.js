@@ -18,6 +18,12 @@ const SANDBOX_LABEL = {
 
 let codexSectionOpen = false;
 
+function formatUsd(val) {
+  const n = Number(val || 0);
+  if (!Number.isFinite(n) || n === 0) return "0";
+  return n < 0.01 ? n.toFixed(4) : n.toFixed(2);
+}
+
 function formatRunDetail(raw) {
   try {
     const obj = JSON.parse(raw || "null");
@@ -76,6 +82,7 @@ export async function render(container, ctx = {}) {
   );
 
   const spendNum = Number(ai.spent_today_usd || 0);
+  const spendText = formatUsd(spendNum);
   const budgetNum = Number(ai.budget_usd || 0);
   const spendPct = budgetNum > 0 ? Math.min(100, Math.round((spendNum / budgetNum) * 100)) : 0;
   const spendBar = budgetNum > 0
@@ -94,12 +101,13 @@ export async function render(container, ctx = {}) {
   const kpiStrip = el(
     "div",
     {
+      class: "status-kpi-strip",
       style: "display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:10px;margin-bottom:12px",
     },
     kpiCard(t("Messages"), String(totals.messages_24h ?? 0), t("{total} total · {day} in 24h", { total: totals.messages ?? 0, day: totals.messages_24h ?? 0 })),
     kpiCard(t("Open conversations"), String(totals.segments_open ?? 0), Object.entries(totals.channels || {}).map(([k, v]) => `${v} ${wordName(k)}`).join(" · ") || "—"),
     kpiCard(t("Info units"), String(totals.units ?? 0), `${Object.keys(unitCounts).length} kinds`),
-    kpiCard(t("Spent today"), `$${ai.spent_today_usd ?? 0}`, t("${spent} of ${budget}", { spent: ai.spent_today_usd ?? 0, budget: ai.budget_usd ?? 0 }), spendBar),
+    kpiCard(t("Spent today"), `$${spendText}`, t("${spent} of ${budget}", { spent: spendText, budget: ai.budget_usd ?? 0 }), spendBar),
     kpiCard(
       t("Sources healthy"),
       el("span", { class: `src ${healthTone}`, style: "font-size:0.75rem;padding:2px 8px" }, healthWord),
@@ -128,12 +136,12 @@ export async function render(container, ctx = {}) {
     "table",
     { class: "kv" },
     kv(t("AI organizer"), ai.enabled ? t("on · {provider} · {model}", ai) : t("off")),
-    kv(t("Spent today"), t("${spent} of ${budget}", { spent: ai.spent_today_usd ?? 0, budget: ai.budget_usd ?? 0 })),
+    kv(t("Spent today"), t("${spent} of ${budget}", { spent: spendText, budget: ai.budget_usd ?? 0 })),
     kv(t("Queue"), Object.entries(jobs).map(([k, v]) => `${v} ${wordName(k)}`).join(" · ") || t("empty")),
     ...(Array.isArray(ai.usage) ? ai.usage.slice(0, 5) : []).map((u) => kv(
       u.day,
       t("${cost} · {calls} calls · {tokens} tok", {
-        cost: u.cost_usd,
+        cost: formatUsd(u.cost_usd),
         calls: u.requests,
         tokens: `${u.input_tokens}+${u.output_tokens}`,
       }),
@@ -364,7 +372,7 @@ export async function render(container, ctx = {}) {
   let runStatusFilter = "all";
   let runSourceFilter = "all";
   const runSources = [...new Set(runs.map((r) => `${r.layer}:${r.source}`))].sort();
-  const runLogHost = el("div", {});
+  const runLogHost = el("div", { class: "run-log" });
   const runCountReadout = el("span", { class: "lane-count" }, String(runs.length));
 
   const statusChipWrap = el("div", { class: "chips", style: "margin:0" });
@@ -421,6 +429,7 @@ export async function render(container, ctx = {}) {
         nodes.push(el("div", { class: "day" }, d));
       }
       const detail = formatRunDetail(r.detail);
+      const summary = r.error || detail || "";
       nodes.push(
         el(
           "div",
@@ -428,7 +437,7 @@ export async function render(container, ctx = {}) {
           el("span", { class: "t" }, fmtClock(r.finished_at)),
           statusPill(r.status || ""),
           el("span", { class: "who" }, `${r.layer}:${r.source}`),
-          el("span", { class: "det" }, r.error || detail || ""),
+          el("span", { class: "det", title: summary || undefined }, summary),
           el("span", { class: "secs" }, r.seconds != null ? `${r.seconds}s` : ""),
         ),
       );
@@ -459,5 +468,5 @@ export async function render(container, ctx = {}) {
 
   const rightLane = makeLane(t("Run log (newest first)"), null, [runToolbar, runLogHost], { headerRight: runCountReadout });
 
-  container.replaceChildren(el("div", {}, kpiStrip, el("div", { class: "grid g2" }, leftLane, rightLane)));
+  container.replaceChildren(el("div", { class: "status-page" }, kpiStrip, el("div", { class: "grid g2 status-grid" }, leftLane, rightLane)));
 }

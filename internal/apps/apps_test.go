@@ -120,6 +120,43 @@ func (f *fakeRunner) Chat(_ context.Context, _ []ChatMessage) (ChatResult, error
 	return ChatResult{Reply: "done"}, nil
 }
 
+type deadlineProbeRunner struct {
+	sawDeadline bool
+}
+
+func (p *deadlineProbeRunner) Chat(ctx context.Context, _ []ChatMessage) (ChatResult, error) {
+	_, p.sawDeadline = ctx.Deadline()
+	return ChatResult{Reply: "ok"}, nil
+}
+
+func TestSchedulerRunsWithoutDeadline(t *testing.T) {
+	_, st, _ := newTestEnv(t, "")
+	ctx := context.Background()
+	now := time.Date(2026, 12, 27, 9, 0, 0, 0, time.FixedZone("CST", 8*3600))
+	if _, err := st.SaveSchedule(ctx, store.Schedule{
+		Name:      "Big topic refresh",
+		Prompt:    "refresh topics",
+		Mode:      "daily",
+		DailyTime: "09:00",
+		Enabled:   true,
+	}, now.Add(-time.Minute).Unix(), 0); err != nil {
+		t.Fatal(err)
+	}
+	probe := &deadlineProbeRunner{}
+	sched := NewScheduler(st, probe, 8)
+	sched.Now = func() time.Time { return now }
+	if ran, err := sched.Step(ctx); err != nil || ran != 1 {
+		t.Fatalf("Step ran=%d err=%v, want 1/nil", ran, err)
+	}
+	if probe.sawDeadline {
+		t.Fatal("scheduled prompt context must not set a deadline")
+	}
+	cl := (&ChatClient{}).httpClient(nil)
+	if cl.Timeout != 0 {
+		t.Fatalf("default ChatClient timeout = %v, want 0 (no deadline)", cl.Timeout)
+	}
+}
+
 func TestSchedulerAndNextRun(t *testing.T) {
 	_, st, _ := newTestEnv(t, "")
 	ctx := context.Background()

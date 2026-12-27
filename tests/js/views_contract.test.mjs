@@ -542,3 +542,57 @@ describe("D-0900 Today single-source-of-truth panel filters", () => {
     assert.match(popSrc, /\[1,\s*"1d"\]/, "filter-popover.js must include 1d activity window option");
   });
 });
+
+describe("unit-menu viewport clamping on expand", () => {
+  it("re-clamps menu position inside viewport when Push to ARK note box expands", async () => {
+    const { clampFixedRect } = await import("../../web/js/components/unit-menu.js");
+    // Initial open near bottom-right fits; after note box expands height & width it shifts up/left.
+    assert.deepEqual(
+      clampFixedRect({ x: 800, y: 500, width: 204, height: 240, viewportWidth: 1024, viewportHeight: 768 }),
+      { left: 800, top: 500 },
+    );
+    assert.deepEqual(
+      clampFixedRect({ x: 800, y: 500, width: 270, height: 380, viewportWidth: 1024, viewportHeight: 768 }),
+      { left: 746, top: 380 },
+    );
+    // Oversized height/width clamp to padding origin rather than negative offsets.
+    assert.deepEqual(
+      clampFixedRect({ x: 50, y: 400, width: 1200, height: 900, viewportWidth: 1024, viewportHeight: 768 }),
+      { left: 8, top: 8 },
+    );
+
+    const menuSrc = fs.readFileSync(path.join(WEB_JS_DIR, "components", "unit-menu.js"), "utf8");
+    const arkSrc = fs.readFileSync(path.join(WEB_JS_DIR, "components", "ark-push.js"), "utf8");
+    assert.match(menuSrc, /new ResizeObserver/);
+    assert.match(menuSrc, /onLayoutChange:\s*reposition/);
+    assert.match(arkSrc, /onLayoutChange\?\.\(\)/);
+    assert.match(arkSrc, /preventScroll:\s*true/);
+  });
+});
+
+describe("button scale & ARK typography alignment", () => {
+  it("keeps .btn.primary as a color variant so .btn.primary.sm matches .btn.ghost.sm", () => {
+    const css = fs.readFileSync(path.join(REPO_ROOT, "web", "css", "app.css"), "utf8");
+    const primaryIdx = css.indexOf(".btn.primary {");
+    const smIdx = css.indexOf(".btn.sm {");
+    assert.ok(primaryIdx > 0 && smIdx > primaryIdx, ".btn.sm must come after .btn.primary");
+    const primaryBlock = css.slice(primaryIdx, css.indexOf("}", primaryIdx) + 1);
+    for (const prop of ["height:", "padding:", "font-size:", "font-weight:", "border-radius:"]) {
+      assert.ok(!primaryBlock.includes(prop), `.btn.primary must not override ${prop}`);
+    }
+    assert.match(css, /\.btn\.sm\s*\{[^}]*font-size:\s*var\(--fs-xs\)/);
+  });
+});
+
+describe("status viewport layout & run log styling", () => {
+  it("locks status-page to viewport height and prevents run timestamp wrapping", () => {
+    const css = fs.readFileSync(path.join(REPO_ROOT, "web", "css", "views.css"), "utf8");
+    const statusSrc = fs.readFileSync(path.join(VIEWS_DIR, "status.js"), "utf8");
+    assert.match(css, /\.status-page\s*\{[^}]*height:\s*calc\(100vh - var\(--topbar\) - 28px\)/);
+    assert.match(css, /\.status-page\s*\{[^}]*overflow:\s*hidden/);
+    assert.match(css, /\.run \.t\s*\{[^}]*white-space:\s*nowrap/);
+    assert.match(css, /\.run\s*\{[^}]*max-content/);
+    assert.match(statusSrc, /status-page/);
+    assert.match(statusSrc, /function formatUsd\(/);
+  });
+});

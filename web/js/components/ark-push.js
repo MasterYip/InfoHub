@@ -51,7 +51,7 @@ export function arkState(unit) {
   );
 }
 
-export function arkMenuItem(menu, unit) {
+export function arkMenuItem(menu, unit, { onLayoutChange } = {}) {
   const note = el("div", { class: "unit-note", role: "status" });
   const pushed = unit.ark?.status === "pushed" || (unit.tags || []).includes("ark:pushed");
   const box = el("div", { class: "ark-note-box", hidden: true });
@@ -70,7 +70,8 @@ export function arkMenuItem(menu, unit) {
     role: "menuitem",
     onclick: () => {
       box.hidden = !box.hidden;
-      if (!box.hidden) input.focus();
+      onLayoutChange?.();
+      if (!box.hidden) input.focus({ preventScroll: true });
     },
   }, `${_t(pushed ? "Push to ARK again" : "Push to ARK")}…`);
 
@@ -79,6 +80,7 @@ export function arkMenuItem(menu, unit) {
     trigger.disabled = true;
     note.style.color = "";
     note.textContent = _t("Pushing to ARK…");
+    onLayoutChange?.();
     try {
       const result = await api("/api/ark/push", { unit_id: unit.id, note: input.value.trim() });
       if (!result || result.error) throw new Error(result?.error ? arkError(result.error) : "no response");
@@ -92,10 +94,12 @@ export function arkMenuItem(menu, unit) {
       trigger.textContent = `${_t("Push to ARK again")}…`;
       input.value = "";
       box.hidden = true;
+      onLayoutChange?.();
       showToast(_t(result.duplicate ? "Already pushed to ARK" : "Pushed to ARK"), { tone: "ok" });
     } catch (err) {
       note.style.color = "var(--sem-error)";
       note.textContent = _t("ARK push failed: {error}", { error: err.message });
+      onLayoutChange?.();
     } finally {
       send.disabled = false;
       trigger.disabled = false;
@@ -106,6 +110,7 @@ export function arkMenuItem(menu, unit) {
   cancel.addEventListener("click", () => {
     box.hidden = true;
     input.value = "";
+    onLayoutChange?.();
   });
   input.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) {
@@ -116,6 +121,7 @@ export function arkMenuItem(menu, unit) {
       ev.preventDefault();
       ev.stopPropagation();
       box.hidden = true;
+      onLayoutChange?.();
     }
   });
   menu.append(trigger, box, note);

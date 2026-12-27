@@ -88,7 +88,7 @@ func (c *ChatClient) httpClient(ai map[string]any) *http.Client {
 	if c.HTTP != nil {
 		return c.HTTP
 	}
-	timeout := 180 * time.Second
+	var timeout time.Duration
 	if sec, ok := floatArg(ai, "timeout_seconds"); ok && sec > 0 {
 		timeout = time.Duration(sec * float64(time.Second))
 	}

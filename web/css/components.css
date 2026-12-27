@@ -274,9 +274,9 @@
 .unit-menu button[role="menuitem"]:focus { background: var(--btn); color: var(--btn-ink); outline: none; }
 .unit-menu button[role="menuitem"]:disabled { color: var(--mute); cursor: default; background: none; }
 .unit-menu-sep { height: 1px; background: var(--line-soft); margin: 4px 6px; }
-.ark-note-box { padding: 4px 6px 6px; width: 260px; max-width: 100%; }
-.ark-note-input { width: 100%; min-height: 58px; font-size: var(--fs-sm); padding: 6px 8px; }
-.ark-note-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px; }
+.ark-note-box { padding: 4px 6px 6px; width: 260px; max-width: 100%; box-sizing: border-box; }
+.ark-note-input { width: 100%; min-height: 58px; font-family: var(--font-sans); font-size: var(--fs-sm); padding: 6px 8px; }
+.ark-note-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 6px; }
 
 .unit-dialog, .modal {
   width: min(640px, calc(100vw - 24px));

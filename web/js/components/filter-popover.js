@@ -172,6 +172,7 @@ export function createFilterButton({
             class: `chip${isCustom ? " on" : ""}`,
             onclick: () => {
               customBox.hidden = !customBox.hidden;
+              if (openPopover && openTrigger) positionPopover(openPopover, openTrigger);
             },
           }, _t("Custom")),
         ),
