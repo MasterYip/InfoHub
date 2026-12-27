@@ -97,6 +97,39 @@ fn stop_sidecar(app: &tauri::AppHandle) {
     }
 }
 
+#[cfg(windows)]
+fn apply_borderless_dwm(window: &tauri::WebviewWindow) {
+    use std::ffi::c_void;
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: *mut c_void,
+            dw_attribute: u32,
+            pv_attribute: *const c_void,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+    if let Ok(hwnd) = window.hwnd() {
+        // Match InfoHub's original frameless chrome: rounded shadow without visible DWM border.
+        let corner_round: i32 = 2; // DWMWCP_ROUND
+        let border_none: i32 = -2; // DWMWA_COLOR_NONE
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd.0,
+                33, // DWMWA_WINDOW_CORNER_PREFERENCE
+                (&corner_round as *const i32).cast(),
+                std::mem::size_of::<i32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd.0,
+                34, // DWMWA_BORDER_COLOR
+                (&border_none as *const i32).cast(),
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+    }
+}
+
 /// Build and run the InfoHub desktop application.
 pub fn run() {
     let (port, attach_existing) = resolve_port();
@@ -123,16 +156,26 @@ pub fn run() {
             let _tray = tray::build_tray(app.handle())?;
             let target = Url::parse(&sidecar::app_url(port))
                 .expect("loopback app URL must be valid");
-            WebviewWindowBuilder::new(
+            let window = WebviewWindowBuilder::new(
                 app,
                 tray::MAIN_WINDOW_LABEL,
                 WebviewUrl::External(target),
             )
             .title("InfoHub")
-            .inner_size(1280.0, 840.0)
+            .decorations(false)
+            .shadow(true)
+            .inner_size(1280.0, 860.0)
             .min_inner_size(420.0, 600.0)
             .visible(!start_hidden)
+            .initialization_script(
+                "try{if(document.documentElement)document.documentElement.setAttribute('data-desktop','true');}catch(e){}\
+                 document.addEventListener('DOMContentLoaded',function(){try{document.documentElement.setAttribute('data-desktop','true');}catch(e){}},{once:true});",
+            )
             .build()?;
+            #[cfg(windows)]
+            apply_borderless_dwm(&window);
+            #[cfg(not(windows))]
+            let _ = window;
             Ok(())
         })
         .build(tauri::generate_context!())

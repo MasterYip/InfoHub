@@ -86,9 +86,16 @@
     </div>
 
     <div class="window-controls" data-i18n-aria-label="Window controls">
-      <button type="button" data-window-action="minimize" data-i18n-title="Minimize" data-i18n-aria-label="Minimize">&#xe921;</button>
-      <button type="button" data-window-action="maximize" data-i18n-title="Maximize" data-i18n-aria-label="Maximize">&#xe922;</button>
-      <button type="button" data-window-action="close" class="window-close" data-i18n-title="Hide to tray" data-i18n-aria-label="Hide to tray">&#xe8bb;</button>
+      <button type="button" data-window-action="minimize" data-i18n-title="Minimize" data-i18n-aria-label="Minimize">
+        <svg class="wc-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 6h9"/></svg>
+      </button>
+      <button type="button" data-window-action="maximize" data-i18n-title="Maximize" data-i18n-aria-label="Maximize">
+        <svg class="wc-icon wc-max" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="1"/></svg>
+        <svg class="wc-icon wc-restore" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 3.5V2h6v6H8.5M2 4h6v6H2z"/></svg>
+      </button>
+      <button type="button" data-window-action="close" class="window-close" data-i18n-title="Hide to tray" data-i18n-aria-label="Hide to tray">
+        <svg class="wc-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.2 2.2 9.8 9.8M9.8 2.2 2.2 9.8"/></svg>
+      </button>
     </div>
   </header>
 

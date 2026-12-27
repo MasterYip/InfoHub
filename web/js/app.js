@@ -199,47 +199,119 @@ async function checkDashboardBuild() {
 }
 
 function bindDesktopShell() {
-  const desktopWindowAction = async (action) => {
-    const result = await globalThis.window?.pywebview?.api?.window_action?.(action).catch(() => null);
-    if (!result?.ok) return;
-    document.documentElement.toggleAttribute("data-maximized", !!result.maximized);
+  const TAURI_RESIZE = {
+    n: "North",
+    s: "South",
+    e: "East",
+    w: "West",
+    ne: "NorthEast",
+    nw: "NorthWest",
+    se: "SouthEast",
+    sw: "SouthWest",
+  };
+  const tauriInvoke = () => globalThis.window?.__TAURI_INTERNALS__?.invoke;
+
+  const setMaximizedUI = (maximized) => {
+    document.documentElement.toggleAttribute("data-maximized", !!maximized);
     const maxBtn = document.querySelector('[data-window-action="maximize"]');
     if (maxBtn) {
-      maxBtn.textContent = result.maximized ? "\ue923" : "\ue922";
-      const lbl = _t(result.maximized ? "Restore" : "Maximize");
+      const lbl = _t(maximized ? "Restore" : "Maximize");
       maxBtn.title = lbl;
       maxBtn.setAttribute("aria-label", lbl);
     }
   };
+
+  const syncTauriMaximized = async () => {
+    const invoke = tauriInvoke();
+    if (!invoke) return;
+    try {
+      const maximized = await invoke("plugin:window|is_maximized", { label: "main" });
+      setMaximizedUI(!!maximized);
+    } catch {
+      // ignore if window is closing or IPC unavailable
+    }
+  };
+
+  const desktopWindowAction = async (action) => {
+    const invoke = tauriInvoke();
+    if (invoke) {
+      try {
+        if (action === "minimize") {
+          await invoke("plugin:window|minimize", { label: "main" });
+        } else if (action === "maximize") {
+          await invoke("plugin:window|toggle_maximize", { label: "main" });
+          await syncTauriMaximized();
+        } else if (action === "close") {
+          await invoke("plugin:window|close", { label: "main" });
+        } else if (action === "drag") {
+          await invoke("plugin:window|start_dragging", { label: "main" });
+        } else if (action.startsWith("resize-")) {
+          const dir = TAURI_RESIZE[action.slice(7)];
+          if (dir) await invoke("plugin:window|start_resize_dragging", { label: "main", value: dir });
+        }
+      } catch {
+        // ignore transient window IPC errors
+      }
+      return;
+    }
+    const result = await globalThis.window?.pywebview?.api?.window_action?.(action).catch(() => null);
+    if (!result?.ok) return;
+    setMaximizedUI(!!result.maximized);
+  };
+
+  const mountResizeEdges = () => {
+    if (document.querySelector(".window-edge")) return;
+    for (const edge of Object.keys(TAURI_RESIZE)) {
+      const grip = el("div", { class: "window-edge", dataset: { edge } });
+      grip.onmousedown = (e) => {
+        if (e.button === 0) {
+          e.preventDefault();
+          desktopWindowAction(`resize-${edge}`);
+        }
+      };
+      document.body.appendChild(grip);
+    }
+  };
+
+  const isDragTarget = (target) => {
+    if (!target || typeof target.matches !== "function") return false;
+    if (target.closest?.("#app-brand,button,input,select,textarea,a,.window-controls,#scopeToggle,#searchWrap,#navIcons,#langSwitch,.logout-form")) return false;
+    return target.matches("#topbar,#tabs,.top-spacer,#status,.hdr-sep");
+  };
+
   document.querySelector(".window-controls")?.addEventListener("click", (e) => {
     const action = e.target.closest("[data-window-action]")?.dataset.windowAction;
     if (action) desktopWindowAction(action);
   });
+
   const topbar = $("topbar");
   topbar?.addEventListener("mousedown", (e) => {
-    if (e.button === 0 && document.documentElement.hasAttribute("data-desktop")) {
-      const target = e.target;
-      if (target.closest("#app-brand") || target.matches("#topbar,#tabs,.top-spacer")) {
-        e.preventDefault();
-        desktopWindowAction(e.detail === 2 ? "maximize" : "drag");
-      }
+    if (e.button !== 0 || !document.documentElement.hasAttribute("data-desktop")) return;
+    if (!isDragTarget(e.target)) return;
+    if (e.detail === 2) {
+      e.preventDefault();
+      desktopWindowAction("maximize");
+      return;
     }
+    e.preventDefault();
+    desktopWindowAction("drag");
   });
+
+  if (tauriInvoke()) {
+    document.documentElement.setAttribute("data-desktop", "true");
+    mountResizeEdges();
+    syncTauriMaximized();
+    let resizeTimer = 0;
+    addEventListener("resize", () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(syncTauriMaximized, 80);
+    });
+  }
+
   addEventListener("pywebviewready", () => {
     document.documentElement.setAttribute("data-desktop", "true");
     globalThis.window?.pywebview?.api?.set_theme?.(getTheme()).catch(() => {});
-    if (!document.querySelector(".window-edge")) {
-      for (const edge of ["n", "s", "e", "w", "ne", "nw", "se", "sw"]) {
-        const grip = el("div", { class: "window-edge", dataset: { edge } });
-        grip.onmousedown = (e) => {
-          if (e.button === 0) {
-            e.preventDefault();
-            desktopWindowAction(`resize-${edge}`);
-          }
-        };
-        document.body.appendChild(grip);
-      }
-    }
+    mountResizeEdges();
   });
 }
 

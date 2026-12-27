@@ -485,21 +485,51 @@ button.b.ok-btn { background: var(--sem-ok-bg); color: var(--sem-ok); border-col
 .viewer-mode #navIcons,
 .viewer-mode .hdr-sep { display: none !important; }
 
-/* Desktop shell controls (pywebview / Tauri) */
+/* Desktop shell controls (Tauri v2 / pywebview frameless window) */
 .window-controls, .window-edge { display: none; }
 :root[data-desktop] .topbar { padding-right: 0; user-select: none; }
 :root[data-desktop] .window-controls { display: flex; align-self: stretch; flex: 0 0 auto; margin-left: 4px; }
-.window-controls button { width: 40px; min-height: 100%; padding: 0; background: transparent; color: var(--ink); font: 12px "Segoe MDL2 Assets", system-ui; }
-.window-controls button:hover { background: var(--hover); }
+:root[data-desktop]:not([data-maximized]) body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  pointer-events: none;
+  z-index: 999;
+}
+.window-controls button {
+  width: 44px;
+  min-height: 100%;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  background: transparent;
+  color: var(--sub);
+  transition: background var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease);
+}
+.window-controls button:hover { background: var(--hover); color: var(--ink); }
 .window-controls .window-close:hover { background: var(--sem-error-solid); color: #ffffff; }
+.wc-icon {
+  width: 11px;
+  height: 11px;
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.wc-restore { display: none; }
+:root[data-maximized] .wc-max { display: none; }
+:root[data-maximized] .wc-restore { display: block; }
 :root[data-desktop]:not([data-maximized]) .window-edge { display: block; position: fixed; z-index: 1000; }
-.window-edge[data-edge=n], .window-edge[data-edge=s] { left: 6px; right: 6px; height: 4px; cursor: ns-resize; }
+.window-edge[data-edge=n], .window-edge[data-edge=s] { left: 8px; right: 8px; height: 4px; cursor: ns-resize; }
 .window-edge[data-edge=n] { top: 0; }
 .window-edge[data-edge=s] { bottom: 0; }
-.window-edge[data-edge=w], .window-edge[data-edge=e] { top: 6px; bottom: 6px; width: 4px; cursor: ew-resize; }
+.window-edge[data-edge=w], .window-edge[data-edge=e] { top: 8px; bottom: 8px; width: 4px; cursor: ew-resize; }
 .window-edge[data-edge=w] { left: 0; }
 .window-edge[data-edge=e] { right: 0; }
-.window-edge[data-edge=nw], .window-edge[data-edge=ne], .window-edge[data-edge=sw], .window-edge[data-edge=se] { width: 6px; height: 6px; }
+.window-edge[data-edge=nw], .window-edge[data-edge=ne], .window-edge[data-edge=sw], .window-edge[data-edge=se] { width: 8px; height: 8px; }
 .window-edge[data-edge=nw] { top: 0; left: 0; cursor: nwse-resize; }
 .window-edge[data-edge=ne] { top: 0; right: 0; cursor: nesw-resize; }
 .window-edge[data-edge=sw] { bottom: 0; left: 0; cursor: nesw-resize; }
