@@ -1,0 +1,65 @@
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: MIT
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+  relative-path-mode: gomod
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - errcheck
+    - gocritic
+    - govet
+    - ineffassign
+    - nilerr
+    - staticcheck
+    - unused
+  settings:
+    errcheck:
+      check-type-assertions: false
+      check-blank: false
+      exclude-functions:
+        - (io.Closer).Close
+        - (*os.File).Close
+        - (net.Conn).Close
+        - (*database/sql.Rows).Close
+        - (*database/sql.Stmt).Close
+    govet:
+      disable:
+        - fieldalignment
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - performance
+      disabled-checks:
+        - hugeParam
+        - rangeValCopy
+    staticcheck:
+      checks:
+        - all
+        - -ST1000
+        - -ST1003
+        - -QF1001
+        - -QF1003
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - std-error-handling
+    paths:
+      - ".*_gen\\.go$"
+      - "zz_.*\\.go$"
+    rules:
+      - path: "_test\\.go$"
+        linters:
+          - bodyclose
+          - errcheck
+          - gocritic
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

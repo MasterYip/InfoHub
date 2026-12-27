@@ -1,0 +1,18 @@
+#!/bin/sh
+# Copyright (c) 2026 Raymon Yip (MasterYip).
+# SPDX-License-Identifier: MIT
+# Fast (<3s) local pre-commit quality gate (G0) for InfoHub.
+set -eu
+
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+cd "$ROOT"
+
+if [ -d "$HOME/ark-dev/go/bin" ]; then
+  PATH="$HOME/ark-dev/go/bin:$PATH"
+fi
+if [ -d "$HOME/.cargo/bin" ]; then
+  PATH="$HOME/.cargo/bin:$PATH"
+fi
+export PATH
+
+exec python3 -B scripts/dev/preflight.py --staged

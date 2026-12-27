@@ -1,0 +1,111 @@
+<!-- Copyright (c) 2026 Raymon Yip (MasterYip). SPDX-License-Identifier: MIT -->
+<!doctype html>
+<html lang="en" data-theme="light" data-style-active="1" data-style-preset="linear-precision" data-density="default">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Info Hub</title>
+  <link id="app-favicon" rel="icon" type="image/svg+xml" href="./logo.svg">
+  <link rel="stylesheet" href="./css/color-tokens.css">
+  <link rel="stylesheet" href="./css/style-tokens.css">
+  <link rel="stylesheet" href="./css/app.css">
+  <link rel="stylesheet" href="./css/components.css">
+  <link rel="stylesheet" href="./css/views.css">
+  <link rel="stylesheet" href="./css/style-presets.css">
+  <script src="./vendor/marked.umd.js"></script>
+  <script src="./vendor/katex.min.js"></script>
+</head>
+<body>
+  <header class="topbar" id="topbar">
+    <div class="brand" id="app-brand" role="button" tabindex="0" data-i18n-title="Today" data-i18n-aria-label="Info Hub Home">
+      <span class="brand-mark brand-folded" aria-hidden="true">
+        <svg id="brand-logo-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor">
+          <path d="M22 7H52V47L42 57H12V17Z" fill="none" stroke="currentColor" stroke-width="5" stroke-linejoin="round"/>
+          <circle cx="32" cy="20.5" r="3.5"/>
+          <path d="M24 29.5 35.5 28V42.5Q35.5 45 40 45V48H24V45Q28.5 45 28.5 42.5V33Q28.5 32 24 32Z"/>
+        </svg>
+      </span>
+      <span class="brand-word">Info Hub</span>
+    </div>
+
+    <nav id="tabs" class="tabs" role="tablist" data-i18n-aria-label="Primary navigation"></nav>
+
+    <div class="top-spacer"></div>
+
+    <div id="scopeToggle" class="seg scope-seg" role="group" data-i18n-aria-label="Scope"></div>
+
+    <div class="search-wrap" id="searchWrap">
+      <svg class="search-icon icon sm" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="11" cy="11" r="7"></circle>
+        <path d="m20 20-3.5-3.5"></path>
+      </svg>
+      <input id="q" class="search-input" type="search" autocomplete="off" data-i18n-placeholder="Search" data-i18n-aria-label="Search (Enter)">
+      <kbd class="kbd search-kbd" aria-hidden="true">/</kbd>
+    </div>
+
+    <button id="poll" type="button" class="sync-pill" data-i18n-title="Sync messages" data-i18n-aria-label="Sync messages">
+      <svg class="sync-icon icon sm" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+        <path d="M21 3v6h-6"></path>
+      </svg>
+      <span id="pollLabel" data-i18n="Sync now">Sync now</span>
+    </button>
+
+    <span class="top-status" id="status" role="status" aria-live="polite"></span>
+
+    <span class="hdr-sep" aria-hidden="true"></span>
+
+    <div id="navIcons" class="top-actions" role="group" data-i18n-aria-label="Tools">
+      <button type="button" class="icon-btn" data-tab="chat" data-i18n-title="Chat" data-i18n-aria-label="Chat">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>
+      </button>
+      <button type="button" class="icon-btn" data-tab="status" data-i18n-title="Status" data-i18n-aria-label="Status">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>
+      </button>
+      <button type="button" class="icon-btn" data-tab="settings" data-i18n-title="Settings" data-i18n-aria-label="Settings">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+      </button>
+    </div>
+
+    <span class="hdr-sep" aria-hidden="true"></span>
+
+    <div class="top-actions top-utils">
+      <button id="paletteBtn" type="button" class="icon-btn" data-i18n-title="Appearance" data-i18n-aria-label="Appearance" aria-haspopup="dialog" aria-expanded="false">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
+      </button>
+      <button id="themeBtn" type="button" class="icon-btn" data-i18n-title="Toggle light / dark" data-i18n-aria-label="Toggle light / dark"></button>
+      <span id="langSwitch" class="seg lang-seg" role="group" data-i18n-aria-label="Switch language">
+        <button type="button" data-lang="en">EN</button>
+        <button type="button" data-lang="zh">中</button>
+      </span>
+      <form id="logoutForm" method="post" action="/logout" class="logout-form">
+        <button class="icon-btn" type="submit" data-i18n-title="Log out" data-i18n-aria-label="Log out">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
+        </button>
+      </form>
+    </div>
+
+    <div class="window-controls" data-i18n-aria-label="Window controls">
+      <button type="button" data-window-action="minimize" data-i18n-title="Minimize" data-i18n-aria-label="Minimize">&#xe921;</button>
+      <button type="button" data-window-action="maximize" data-i18n-title="Maximize" data-i18n-aria-label="Maximize">&#xe922;</button>
+      <button type="button" data-window-action="close" class="window-close" data-i18n-title="Hide to tray" data-i18n-aria-label="Hide to tray">&#xe8bb;</button>
+    </div>
+  </header>
+
+  <main id="main" class="page-root"></main>
+
+  <div id="toastStack" class="toast-stack" aria-live="polite" aria-atomic="false"></div>
+
+  <datalist id="tagsuggest">
+    <option value="importance:high"></option>
+    <option value="importance:medium"></option>
+    <option value="importance:low"></option>
+    <option value="project:"></option>
+    <option value="course:"></option>
+    <option value="topic:"></option>
+    <option value="type:deadline"></option>
+  </datalist>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

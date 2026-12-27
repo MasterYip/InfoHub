@@ -1,0 +1,78 @@
+/* Copyright (c) 2026 Raymon Yip (MasterYip). SPDX-License-Identifier: MIT */
+/* Info Hub semantic status colors (light, dark, and high-contrast themes). */
+
+:root,
+:root[data-theme="light"] {
+  --sem-ok: #15803d;
+  --sem-ok-solid: #16a34a;
+  --sem-ok-bg: #eefbf3;
+  --sem-ok-border: #86efac;
+
+  --sem-warn: #b45309;
+  --sem-warn-solid: #d97706;
+  --sem-warn-bg: #fef9ec;
+  --sem-warn-border: #fcd34d;
+
+  --sem-error: #b91c1c;
+  --sem-error-solid: #dc2626;
+  --sem-on-error: #ffffff;
+  --sem-error-bg: #fef2f2;
+  --sem-error-border: #fca5a5;
+
+  --sem-running: #0369a1;
+  --sem-running-solid: #0284c7;
+  --sem-running-bg: #eff8ff;
+  --sem-running-border: #7dd3fc;
+
+  --sem-info-solid: #2563eb;
+}
+
+:root[data-theme="dark"] {
+  --sem-ok: #4ade80;
+  --sem-ok-solid: #22c55e;
+  --sem-ok-bg: #0f291c;
+  --sem-ok-border: #166534;
+
+  --sem-warn: #fbbf24;
+  --sem-warn-solid: #f59e0b;
+  --sem-warn-bg: #2c2008;
+  --sem-warn-border: #92400e;
+
+  --sem-error: #f87171;
+  --sem-error-solid: #ef4444;
+  --sem-on-error: #ffffff;
+  --sem-error-bg: #2f1417;
+  --sem-error-border: #991b1b;
+
+  --sem-running: #38bdf8;
+  --sem-running-solid: #0ea5e9;
+  --sem-running-bg: #0d2536;
+  --sem-running-border: #075985;
+
+  --sem-info-solid: #3b82f6;
+}
+
+@media (prefers-contrast: more) {
+  :root,
+  :root[data-theme="light"] {
+    --sem-ok: #065f46;
+    --sem-ok-border: #065f46;
+    --sem-warn: #78350f;
+    --sem-warn-border: #78350f;
+    --sem-error: #7f1d1d;
+    --sem-error-border: #7f1d1d;
+    --sem-running: #0c4a6e;
+    --sem-running-border: #0c4a6e;
+  }
+
+  :root[data-theme="dark"] {
+    --sem-ok: #86efac;
+    --sem-ok-border: #86efac;
+    --sem-warn: #fde68a;
+    --sem-warn-border: #fde68a;
+    --sem-error: #fecaca;
+    --sem-error-border: #fecaca;
+    --sem-running: #bae6fd;
+    --sem-running-border: #bae6fd;
+  }
+}

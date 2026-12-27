@@ -1,0 +1,515 @@
+// Copyright (c) 2026 Raymon Yip (MasterYip).
+// SPDX-License-Identifier: MIT
+
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(TEST_DIR, "../..");
+const WEB_JS_DIR = path.join(REPO_ROOT, "web", "js");
+const VIEWS_DIR = path.join(WEB_JS_DIR, "views");
+
+const OWNED_VIEWS = ["groups", "live", "chat", "status", "settings"];
+const ALL_VIEWS = ["today", "explore", "graph", "gantt", "groups", "live", "chat", "status", "settings", "search"];
+
+function createDomShim() {
+  class FakeNode {
+    constructor(nodeType, tagName = "") {
+      this.nodeType = nodeType;
+      this.tagName = String(tagName).toUpperCase();
+      this.children = [];
+      this.parentNode = null;
+      this.attributes = new Map();
+      this.dataset = {};
+      this.style = {};
+      this.className = "";
+      this.hidden = false;
+      this.disabled = false;
+      this.checked = false;
+      this.selected = false;
+      this.open = false;
+      this.value = "";
+      this._text = "";
+      this.isConnected = true;
+      this.scrollTop = 0;
+      this.scrollHeight = 100;
+      this.clientHeight = 100;
+      this.listeners = new Map();
+    }
+
+    get textContent() {
+      if (this.nodeType === 3) return this._text;
+      return this.children.map((c) => c.textContent).join("");
+    }
+
+    set textContent(val) {
+      this.children = [];
+      this._text = val == null ? "" : String(val);
+    }
+
+    get classList() {
+      const self = this;
+      const getSet = () => new Set(String(self.className || "").split(/\s+/).filter(Boolean));
+      const write = (set) => { self.className = [...set].join(" "); };
+      return {
+        add: (...names) => { const s = getSet(); names.forEach((n) => s.add(n)); write(s); },
+        remove: (...names) => { const s = getSet(); names.forEach((n) => s.delete(n)); write(s); },
+        toggle: (name, force) => {
+          const s = getSet();
+          const on = force === undefined ? !s.has(name) : !!force;
+          if (on) s.add(name); else s.delete(name);
+          write(s);
+          return on;
+        },
+        contains: (name) => getSet().has(name),
+      };
+    }
+
+    appendChild(child) {
+      if (!child) return child;
+      if (child.nodeType === 11) {
+        const list = [...child.children];
+        child.children = [];
+        for (const item of list) this.appendChild(item);
+        return child;
+      }
+      child.parentNode = this;
+      this.children.push(child);
+      return child;
+    }
+
+    append(...items) {
+      for (const item of items) {
+        if (item == null || item === false) continue;
+        this.appendChild(item instanceof FakeNode ? item : createTextNode(String(item)));
+      }
+    }
+
+    replaceChildren(...items) {
+      this.children = [];
+      this._text = "";
+      this.append(...items);
+    }
+
+    setAttribute(key, val) {
+      this.attributes.set(key, String(val));
+      if (key === "class") this.className = String(val);
+      if (key === "value") this.value = String(val);
+      if (key === "type") this.type = String(val);
+      if (key === "id") this.id = String(val);
+    }
+
+    getAttribute(key) {
+      return this.attributes.has(key) ? this.attributes.get(key) : null;
+    }
+
+    removeAttribute(key) {
+      this.attributes.delete(key);
+    }
+
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    }
+
+    removeEventListener(type, fn) {
+      const list = this.listeners.get(type);
+      if (!list) return;
+      this.listeners.set(type, list.filter((x) => x !== fn));
+    }
+
+    remove() {
+      if (this.parentNode) {
+        this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
+        this.parentNode = null;
+      }
+    }
+
+    matches(selector) {
+      const sel = String(selector).trim();
+      const attrMatch = sel.match(/^\[([a-z0-9-]+)(?:="([^"]*)")?\]$/i);
+      if (attrMatch) {
+        const [, attr, expected] = attrMatch;
+        const rawKey = attr.startsWith("data-")
+          ? attr.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())
+          : null;
+        if (rawKey && Object.prototype.hasOwnProperty.call(this.dataset, rawKey)) {
+          return expected === undefined || String(this.dataset[rawKey]) === expected;
+        }
+        return this.attributes.has(attr) && (expected === undefined || this.attributes.get(attr) === expected);
+      }
+      if (sel.startsWith("#")) return this.id === sel.slice(1);
+      if (sel.startsWith(".")) return this.classList.contains(sel.slice(1));
+      if (sel.includes("[")) {
+        const tagPart = sel.slice(0, sel.indexOf("["));
+        const attrPart = sel.slice(sel.indexOf("["));
+        return (!tagPart || this.tagName === tagPart.toUpperCase()) && this.matches(attrPart);
+      }
+      return this.tagName === sel.toUpperCase();
+    }
+
+    querySelectorAll(selector) {
+      const out = [];
+      const visit = (node) => {
+        for (const child of node.children) {
+          if (child.nodeType === 1 && child.matches(selector)) out.push(child);
+          visit(child);
+        }
+      };
+      visit(this);
+      return out;
+    }
+
+    querySelector(selector) {
+      return this.querySelectorAll(selector)[0] || null;
+    }
+
+    getBoundingClientRect() {
+      return { left: 0, top: 0, right: 100, bottom: 24, width: 100, height: 24 };
+    }
+
+    focus() {}
+  }
+
+  const createTextNode = (text) => {
+    const n = new FakeNode(3);
+    n._text = String(text);
+    return n;
+  };
+
+  const doc = {
+    hidden: false,
+    documentElement: new FakeNode(1, "html"),
+    body: new FakeNode(1, "body"),
+    createElement: (tag) => new FakeNode(1, tag),
+    createElementNS: (_ns, tag) => new FakeNode(1, tag),
+    createTextNode,
+    createDocumentFragment: () => new FakeNode(11),
+    getElementById: (id) => doc.body.querySelector(`#${id}`),
+    querySelector: (sel) => doc.body.querySelector(sel),
+    querySelectorAll: (sel) => doc.body.querySelectorAll(sel),
+  };
+
+  return { doc, FakeNode };
+}
+
+function collectJsFiles(dir) {
+  const results = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) results.push(...collectJsFiles(full));
+    else if (entry.isFile() && /\.(?:m?js)$/.test(entry.name)) results.push(full);
+  }
+  return results;
+}
+
+function parseStaticImports(source) {
+  const specs = [];
+  const re = /(?:^|[\n;])\s*(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?["'](\.[^"']+)["']/g;
+  let match;
+  while ((match = re.exec(source)) !== null) {
+    specs.push(match[1]);
+  }
+  return specs;
+}
+
+function findStaticCycles(files) {
+  const graph = new Map();
+  for (const file of files) {
+    const source = fs.readFileSync(file, "utf8");
+    const deps = [];
+    for (const spec of parseStaticImports(source)) {
+      const target = path.resolve(path.dirname(file), spec);
+      if (fs.existsSync(target)) deps.push(target);
+    }
+    graph.set(file, deps);
+  }
+
+  const color = new Map();
+  const stack = [];
+  const cycles = [];
+
+  const dfs = (node) => {
+    color.set(node, 1);
+    stack.push(node);
+    for (const dep of graph.get(node) || []) {
+      const st = color.get(dep) || 0;
+      if (st === 1) {
+        const idx = stack.indexOf(dep);
+        cycles.push([...stack.slice(idx), dep].map((f) => path.relative(REPO_ROOT, f)));
+      } else if (st === 0) {
+        dfs(dep);
+      }
+    }
+    stack.pop();
+    color.set(node, 2);
+  };
+
+  for (const file of graph.keys()) {
+    if ((color.get(file) || 0) === 0) dfs(file);
+  }
+  return cycles;
+}
+
+describe("views static contract & cycle freedom", () => {
+  it("contains all 5 Wave 2C-2 view modules with clean headers, <=800 lines, zero innerHTML, and node --check", () => {
+    for (const name of OWNED_VIEWS) {
+      const file = path.join(VIEWS_DIR, `${name}.js`);
+      assert.ok(fs.existsSync(file), `missing ${file}`);
+      const src = fs.readFileSync(file, "utf8");
+      const lines = src.split("\n").length;
+      assert.ok(lines <= 800, `${name}.js has ${lines} lines (>800)`);
+      assert.match(src, /SPDX-License-Identifier:\s*MIT/, `${name}.js missing SPDX MIT header`);
+      assert.match(src, /export\s+(?:async\s+)?function\s+render\s*\(/, `${name}.js missing exported render()`);
+      assert.doesNotMatch(src, /\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/, `${name}.js contains forbidden HTML sink`);
+      execFileSync(process.execPath, ["--check", file], { stdio: "pipe" });
+    }
+  });
+
+  it("keeps groups.js free of hardcoded source-specific refresh checks", () => {
+    const src = fs.readFileSync(path.join(VIEWS_DIR, "groups.js"), "utf8");
+    assert.doesNotMatch(src, /c\.source\s*===\s*["'][^"']+["']/);
+  });
+
+  it("validates syntax, export render(), line limit, SPDX, and zero innerHTML across all present views", () => {
+    const present = ALL_VIEWS.filter((name) => fs.existsSync(path.join(VIEWS_DIR, `${name}.js`)));
+    assert.ok(present.length >= OWNED_VIEWS.length);
+    for (const name of present) {
+      const file = path.join(VIEWS_DIR, `${name}.js`);
+      const src = fs.readFileSync(file, "utf8");
+      const lines = src.split("\n").length;
+      assert.ok(lines <= 800, `${name}.js has ${lines} lines (>800)`);
+      assert.match(src, /export\s+(?:async\s+)?function\s+render\s*\(/, `${name}.js missing exported render()`);
+      assert.doesNotMatch(src, /\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/, `${name}.js contains forbidden HTML sink`);
+      execFileSync(process.execPath, ["--check", file], { stdio: "pipe" });
+    }
+  });
+
+  it("has ZERO static ES import cycles across web/js", () => {
+    const files = collectJsFiles(WEB_JS_DIR);
+    assert.ok(files.length > 0);
+    const cycles = findStaticCycles(files);
+    assert.deepEqual(cycles, [], `static import cycles detected: ${JSON.stringify(cycles)}`);
+  });
+});
+
+describe("Wave 2C-2 views behavioral smoke", () => {
+  const saved = {};
+  let activeIntervals;
+  let clearedIntervals;
+
+  beforeEach(() => {
+    const { doc, FakeNode } = createDomShim();
+    saved.document = globalThis.document;
+    saved.Node = globalThis.Node;
+    saved.localStorage = globalThis.localStorage;
+    saved.setInterval = globalThis.setInterval;
+    saved.clearInterval = globalThis.clearInterval;
+    saved.location = globalThis.location;
+
+    const store = new Map();
+    globalThis.document = doc;
+    globalThis.Node = FakeNode;
+    globalThis.localStorage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+      clear: () => store.clear(),
+    };
+    globalThis.location = { origin: "http://localhost:8765", search: "", pathname: "/", href: "http://localhost:8765/" };
+
+    activeIntervals = new Set();
+    clearedIntervals = 0;
+    let nextId = 1;
+    globalThis.setInterval = () => {
+      const id = nextId++;
+      activeIntervals.add(id);
+      return id;
+    };
+    globalThis.clearInterval = (id) => {
+      if (activeIntervals.delete(id)) clearedIntervals++;
+    };
+  });
+
+  afterEach(() => {
+    globalThis.document = saved.document;
+    globalThis.Node = saved.Node;
+    globalThis.localStorage = saved.localStorage;
+    globalThis.setInterval = saved.setInterval;
+    globalThis.clearInterval = saved.clearInterval;
+    globalThis.location = saved.location;
+  });
+
+  it("groups.js keys message cache by source|account|channel|hours and renders cards", async () => {
+    const mod = await import("../../web/js/views/groups.js");
+    const sample = { source: "lark", account: "work", channel: "ch-1" };
+    assert.equal(mod.channelMessageKey(sample, 24), "lark|work|ch-1|24");
+    assert.equal(mod.channelMessageKey(sample, 168), "lark|work|ch-1|168");
+    assert.notEqual(mod.channelMessageKey(sample, 24), mod.channelMessageKey(sample, 168));
+
+    const container = document.createElement("main");
+    await mod.render(container, {
+      api: async (url) => {
+        if (url.startsWith("/api/summary")) {
+          return {
+            digest: [{
+              source: "lark",
+              account: "work",
+              channel: "ch-1",
+              channel_name: "Robotics Lab",
+              is_group: true,
+              policy: "watch",
+              n: 42,
+              important: 3,
+              highlights: [{ sender_name: "Ada", text: "Benchmarks ready" }],
+              units: [{ id: 7, kind: "todo", title: "Review draft" }],
+              can_refresh: true,
+            }],
+          };
+        }
+        return {};
+      },
+      signal: new AbortController().signal,
+    });
+    assert.match(container.textContent, /Robotics Lab/);
+    assert.match(container.textContent, /Reload text/);
+    assert.match(container.textContent, /Flag all/);
+  });
+
+  it("live.js renders open segments and handles empty state", async () => {
+    const mod = await import("../../web/js/views/live.js");
+    const container = document.createElement("main");
+    await mod.render(container, {
+      api: async () => ({
+        segments: [{
+          source: "slack",
+          account: "",
+          channel: "eng",
+          channel_name: "Engineering",
+          n: 2,
+          start_at: 1700000000,
+          end_at: 1700000300,
+          messages: [{ sender_name: "Lin", text: "Deploy ready" }],
+        }],
+      }),
+      signal: new AbortController().signal,
+    });
+    assert.match(container.textContent, /Engineering/);
+    assert.match(container.textContent, /Organize all now/);
+    assert.match(container.textContent, /Organize this now/);
+
+    await mod.render(container, {
+      api: async () => ({ segments: [] }),
+      signal: new AbortController().signal,
+    });
+    assert.match(container.textContent, /everything is organized/);
+  });
+
+  it("chat.js renders workspace controls, scope pill, and sample demo conversation", async () => {
+    const stateMod = await import("../../web/js/state.js");
+    stateMod.state.chat = [];
+    stateMod.state.chatDraft = "draft text";
+    globalThis.location.search = "?demo=chat";
+
+    const mod = await import("../../web/js/views/chat.js");
+    const container = document.createElement("main");
+    await mod.render(container, {
+      scopeNow: () => "mine",
+      signal: new AbortController().signal,
+    });
+    assert.match(container.textContent, /Copy Agent API/);
+    assert.match(container.textContent, /Scope: For me/);
+    assert.match(container.textContent, /MimicNet/);
+    const input = container.querySelector("#chat-input");
+    assert.ok(input);
+    assert.equal(input.value, "draft text");
+  });
+
+  it("status.js renders KPI strip, Codex panel, and cleans up polling on signal abort", async () => {
+    const mod = await import("../../web/js/views/status.js");
+    const container = document.createElement("main");
+    const ac = new AbortController();
+    await mod.render(container, {
+      api: async (url) => {
+        if (url.startsWith("/api/status")) {
+          return {
+            health: { ok: 3, waiting: 1, error: 0 },
+            totals: { messages: 500, messages_24h: 25, units: 18, segments_open: 2, channels: { watch: 4 }, sources: { lark: 25 } },
+            ai: { enabled: true, provider: "openai", model: "gpt-test", spent_today_usd: 0.42, budget_usd: 2, usage: [] },
+            jobs: { pending: 1 },
+            units: { todo: 10, topic: 8 },
+            failing: [],
+            runs: [{ layer: "sync", source: "lark", status: "ok", finished_at: 1700000000, seconds: 1.2, detail: '{"fetched":3}' }],
+          };
+        }
+        return { enabled: true, sandbox: "workspace-write", counts: { running: 1 }, tasks: [], requests: [] };
+      },
+      signal: ac.signal,
+    });
+    assert.match(container.textContent, /Codex tasks/);
+    assert.match(container.textContent, /\$0\.42/);
+    assert.equal(activeIntervals.size, 1);
+    ac.abort();
+    assert.equal(clearedIntervals, 1);
+    assert.equal(activeIntervals.size, 0);
+  });
+
+  it("settings.js renders all 6 presets, density selector, backups poll cleanup, and Chats manager", async () => {
+    const mod = await import("../../web/js/views/settings.js");
+    const container = document.createElement("main");
+    const ac = new AbortController();
+    const chosen = { theme: "light", preset: "linear-precision", density: "default" };
+    await mod.render(container, {
+      api: async (url) => {
+        if (url === "/api/settings") {
+          return {
+            values: { "me.names": ["Alex"], "apps.today_scope": "mine", "hub.backup.enabled": true, "hub.backup.interval_days": 7 },
+            restart_needed_for: ["hub.poll_minutes"],
+            ark_token: { set: true, last4: "9876" },
+          };
+        }
+        if (url.startsWith("/api/channels?days=30")) {
+          return [{ source: "lark", account: "", channel: "c1", channel_name: "General", is_group: true, policy: "watch", recent: 12, total: 100 }];
+        }
+        if (url === "/api/schedules") return [];
+        if (url === "/api/backups") return { enabled: true, copies: 2, directory: "/tmp/backups", running: false, queued: false };
+        if (url === "/api/agent-tasks") return [];
+        if (url.startsWith("/api/ark/pushes")) return { pushes: [] };
+        if (url.startsWith("/api/people")) return { vips: [], watchers: [], people: [] };
+        return {};
+      },
+      theme: {
+        getTheme: () => chosen.theme,
+        setTheme: (v) => { chosen.theme = v; },
+        getPreset: () => chosen.preset,
+        setPreset: (v) => { chosen.preset = v; },
+        getDensity: () => chosen.density,
+        setDensity: (v) => { chosen.density = v; },
+        PRESETS: [
+          { id: "linear-precision", label: "Linear Precision", desc: "Crisp" },
+          { id: "ark-classic", label: "ARK Classic", desc: "Balanced" },
+          { id: "soft-glass", label: "Soft Glass", desc: "Glass" },
+          { id: "editorial-paper", label: "Editorial Paper", desc: "Paper" },
+          { id: "terminal-mono", label: "Terminal Mono", desc: "Mono" },
+          { id: "nordic-minimal", label: "Nordic Minimal", desc: "Minimal" },
+        ],
+        DENSITIES: ["compact", "default", "comfortable"],
+      },
+      signal: ac.signal,
+    });
+    for (const presetId of ["ark-classic", "linear-precision", "soft-glass", "editorial-paper", "terminal-mono", "nordic-minimal"]) {
+      assert.ok(container.querySelector(`[data-preset-id="${presetId}"]`), `missing preset ${presetId}`);
+    }
+    assert.match(container.textContent, /Appearance/);
+    assert.match(container.textContent, /Database backups/);
+    assert.match(container.textContent, /General/);
+    assert.equal(activeIntervals.size, 1);
+    ac.abort();
+    assert.equal(clearedIntervals, 1);
+    assert.equal(activeIntervals.size, 0);
+  });
+});

@@ -1,0 +1,53 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "InfoHub",
+  "mainBinaryName": "infohub-desktop",
+  "version": "0.1.0",
+  "identifier": "io.github.masteryip.infohub",
+  "build": {
+    "frontendDist": "../../web"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self' http://127.0.0.1:*; script-src 'self' http://127.0.0.1:*; style-src 'self' 'unsafe-inline' http://127.0.0.1:*; img-src 'self' data: http: https:; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:* http: https:",
+      "capabilities": ["default"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "msi", "deb", "appimage", "app", "dmg"],
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
+    "category": "Productivity",
+    "shortDescription": "InfoHub: local-first personal message and task hub",
+    "longDescription": "InfoHub aggregates group chats, direct messages, and calendar events into a single local-first workbench backed by a zero-CGo Go server and SQLite.",
+    "publisher": "Raymon Yip",
+    "copyright": "Copyright (c) 2026 Raymon Yip (MasterYip). MIT License.",
+    "license": "MIT",
+    "licenseFile": "../../LICENSE",
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "languages": ["English", "SimpChinese"],
+        "displayLanguageSelector": false
+      }
+    },
+    "linux": {
+      "deb": {
+        "section": "utils"
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "10.15"
+    }
+  }
+}

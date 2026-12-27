@@ -1,0 +1,187 @@
+# Automated CI workflow for InfoHub (PRs, main pushes, manual dispatch).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  GO_VERSION_FILE: go.mod
+  NODE_VERSION: "22"
+
+jobs:
+  static-hygiene:
+    name: Static hygiene, invariants & linters
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: ${{ env.GO_VERSION_FILE }}
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: MIT SPDX headers
+        run: python3 -B scripts/dev/apply_license_headers.py --check
+      - name: Architecture ratchet guard
+        run: python3 -B scripts/dev/arch_ratchet.py --check
+      - name: Go formatting (gofmt)
+        run: |
+          set -euo pipefail
+          unformatted="$(gofmt -l ./cmd ./internal)"
+          if [ -n "$unformatted" ]; then
+            echo "Unformatted Go files (run gofmt -w):" >&2
+            echo "$unformatted" >&2
+            exit 1
+          fi
+      - name: Python scripts syntax check
+        run: |
+          set -euo pipefail
+          python3 -B -m py_compile scripts/dev/*.py scripts/*_sidecar.py 2>/dev/null || python3 -B -m py_compile scripts/dev/*.py
+      - name: Ruff Python static check
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --disable-pip-version-check ruff
+          ruff check --select E9,F63,F7,F82,W605 scripts/dev $(ls scripts/*_sidecar.py 2>/dev/null || true)
+      - name: Biome Web JS static check
+        run: |
+          set -euo pipefail
+          if [ -d web/js ] || [ -d tests/js ]; then
+            npx --yes @biomejs/biome@1.9.4 lint --config-path=biome.json web/js tests/js
+          fi
+      - name: ShellCheck & actionlint
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          if command -v shellcheck >/dev/null 2>&1; then
+            SH_FILES=(.githooks/* scripts/dev/*.sh)
+            if [ "${#SH_FILES[@]}" -gt 0 ]; then
+              shellcheck -S error "${SH_FILES[@]}"
+            fi
+          fi
+          AL_VER="1.7.7"
+          curl -sSfL "https://github.com/rhysd/actionlint/releases/download/v${AL_VER}/actionlint_${AL_VER}_linux_amd64.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" .github/workflows/*.yml
+      - name: Gitleaks secret scan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          GL_VER="8.24.2"
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GL_VER}/gitleaks_${GL_VER}_linux_x64.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP" gitleaks
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ]; then
+            "$RUNNER_TEMP/gitleaks" git --redact --log-opts="${BASE_SHA}..HEAD"
+          elif git rev-parse --verify --quiet HEAD~1 >/dev/null; then
+            "$RUNNER_TEMP/gitleaks" git --redact --log-opts="HEAD~1..HEAD"
+          else
+            "$RUNNER_TEMP/gitleaks" git --redact --log-opts="-n 1"
+          fi
+
+  go-server:
+    name: Go 1.27 vet, lint, race tests & build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: ${{ env.GO_VERSION_FILE }}
+          cache-dependency-path: go.sum
+      - name: Generate embedded web UI
+        run: go generate ./internal/webui
+      - name: Go vet & archtest
+        run: |
+          set -euo pipefail
+          go vet ./...
+          go test -count=1 ./internal/archtest
+      - name: golangci-lint v2 (new issues only)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          GOBIN="$RUNNER_TEMP/bin" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
+          REV="HEAD~1"
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ]; then
+            REV="$BASE_SHA"
+          elif git rev-parse --verify --quiet origin/main >/dev/null && [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
+            REV="origin/main"
+          fi
+          if git rev-parse --verify --quiet "$REV" >/dev/null; then
+            "$RUNNER_TEMP/bin/golangci-lint" run --config .golangci.yml --new-from-rev="$REV"
+          else
+            "$RUNNER_TEMP/bin/golangci-lint" run --config .golangci.yml --new
+          fi
+      - name: Go race tests (all packages)
+        run: go test -race ./...
+      - name: Go build (linux/amd64) & Windows zero-CGo cross-compile
+        run: |
+          set -euo pipefail
+          go build -o "$RUNNER_TEMP/infohub" ./cmd/infohub
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -o "$RUNNER_TEMP/InfoHub-go.exe" ./cmd/infohub
+      - name: Headless Chromium boot smoke
+        run: python3 -B scripts/dev/smoke_browser_boot.py --binary "$RUNNER_TEMP/infohub" --require-browser
+
+  web-js:
+    name: Node 22 JS unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Run tests/js unit suites
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          JS_TESTS=(tests/js/*.test.mjs)
+          if [ "${#JS_TESTS[@]}" -gt 0 ]; then
+            node --test "${JS_TESTS[@]}"
+          else
+            echo "No tests/js/*.test.mjs files present yet."
+          fi
+
+  desktop-rust:
+    name: Tauri desktop check, clippy & unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop/src-tauri -> target
+          key: x86_64-unknown-linux-gnu
+      - name: Install Linux Tauri/WebKitGTK dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+      - name: cargo check, clippy & test
+        working-directory: desktop/src-tauri
+        run: |
+          set -euo pipefail
+          cargo check
+          cargo clippy
+          cargo test --lib

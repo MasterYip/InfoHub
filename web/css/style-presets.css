@@ -1,0 +1,108 @@
+/* Copyright (c) 2026 Raymon Yip (MasterYip). SPDX-License-Identifier: MIT */
+/* Info Hub appearance presets (light + dark). */
+
+/* ark-classic: balanced workbench baseline */
+:root[data-style-preset="ark-classic"] .lane,
+:root[data-style-preset="ark-classic"] .panel {
+  box-shadow: var(--shadow-xs);
+}
+
+/* linear-precision: crisp borders and tighter heading rhythm */
+:root[data-style-preset="linear-precision"] header.topbar {
+  letter-spacing: -0.01em;
+}
+:root[data-style-preset="linear-precision"] .lane,
+:root[data-style-preset="linear-precision"] .panel,
+:root[data-style-preset="linear-precision"] .it,
+:root[data-style-preset="linear-precision"] .unit-card {
+  box-shadow: var(--shadow-xs);
+}
+:root[data-style-preset="linear-precision"] .tab.on {
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 18%, transparent), var(--shadow-xs);
+}
+
+/* soft-glass: gentle atmospheric backdrop and layered elevation */
+:root[data-style-preset="soft-glass"] body {
+  background-image:
+    radial-gradient(ellipse 65% 42% at 10% -8%, color-mix(in srgb, var(--accent) 11%, transparent), transparent 65%),
+    radial-gradient(ellipse 55% 38% at 90% 6%, color-mix(in srgb, var(--violet) 8%, transparent), transparent 60%);
+  background-attachment: fixed;
+}
+:root[data-style-preset="soft-glass"] .lane,
+:root[data-style-preset="soft-glass"] .panel,
+:root[data-style-preset="soft-glass"] .float-card,
+:root[data-style-preset="soft-glass"] .unit-dialog,
+:root[data-style-preset="soft-glass"] .fp-popover {
+  background: color-mix(in srgb, var(--card) 90%, var(--bg));
+  box-shadow: var(--shadow-sm);
+}
+:root[data-style-preset="soft-glass"][data-surface-blur="on"] header.topbar,
+:root[data-style-preset="soft-glass"][data-surface-blur="on"] .float-card,
+:root[data-style-preset="soft-glass"][data-surface-blur="on"] .fp-popover {
+  background: color-mix(in srgb, var(--card) 80%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-style-preset="soft-glass"][data-surface-blur="on"] header.topbar,
+  :root[data-style-preset="soft-glass"][data-surface-blur="on"] .float-card,
+  :root[data-style-preset="soft-glass"][data-surface-blur="on"] .fp-popover {
+    background: var(--card);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+/* editorial-paper: calm reading hierarchy with serif titles */
+:root[data-style-preset="editorial-paper"] {
+  --font-display: Georgia, "Times New Roman", "Songti SC", "Noto Serif CJK SC", serif;
+  --lh-relaxed: 1.62;
+}
+:root[data-style-preset="editorial-paper"] .it .title,
+:root[data-style-preset="editorial-paper"] .view-placeholder h2,
+:root[data-style-preset="editorial-paper"] .brand {
+  font-family: var(--font-display);
+}
+:root[data-style-preset="editorial-paper"] .lane-head,
+:root[data-style-preset="editorial-paper"] .lane > h2 {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: var(--fs-sm);
+  color: var(--ink);
+}
+
+/* terminal-mono: technical monospace chrome and sharper corners */
+:root[data-style-preset="terminal-mono"] {
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 6px;
+}
+:root[data-style-preset="terminal-mono"] .tab,
+:root[data-style-preset="terminal-mono"] .chip,
+:root[data-style-preset="terminal-mono"] .b,
+:root[data-style-preset="terminal-mono"] .lane-head,
+:root[data-style-preset="terminal-mono"] .lane > h2 {
+  font-family: var(--font-mono);
+}
+:root[data-style-preset="terminal-mono"] .lane,
+:root[data-style-preset="terminal-mono"] .panel,
+:root[data-style-preset="terminal-mono"] .it,
+:root[data-style-preset="terminal-mono"] .unit-card {
+  box-shadow: none;
+}
+
+/* nordic-minimal: flat hairline surfaces and restrained emphasis */
+:root[data-style-preset="nordic-minimal"] .lane,
+:root[data-style-preset="nordic-minimal"] .panel,
+:root[data-style-preset="nordic-minimal"] .it,
+:root[data-style-preset="nordic-minimal"] .unit-card,
+:root[data-style-preset="nordic-minimal"] .tab.on {
+  box-shadow: none;
+  border-color: var(--line-soft);
+}
+:root[data-style-preset="nordic-minimal"] .it:hover,
+:root[data-style-preset="nordic-minimal"] .unit-card:hover {
+  background: var(--card2);
+  border-color: var(--line);
+}

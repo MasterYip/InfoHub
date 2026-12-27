@@ -1,5 +1,9 @@
 # Private data: message store, local config, logs. Never commit.
 data/
+bin/
+desktop/src-tauri/target/
+internal/webui/dist/*
+!internal/webui/dist/.keep
 config/*.local.yaml
 config/*.local.json
 config/*.tmp

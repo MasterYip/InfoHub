@@ -1,0 +1,114 @@
+<!-- Copyright (c) 2026 Raymon Yip (MasterYip). SPDX-License-Identifier: MIT -->
+<!doctype html>
+<html lang="en" data-theme="light" data-style-active="1" data-style-preset="linear-precision">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Info Hub · Login</title>
+  <link rel="icon" type="image/svg+xml" href="./logo.svg">
+  <link rel="stylesheet" href="./css/color-tokens.css">
+  <link rel="stylesheet" href="./css/style-tokens.css">
+  <link rel="stylesheet" href="./css/app.css">
+  <link rel="stylesheet" href="./css/style-presets.css">
+</head>
+<body class="login-body">
+  <main class="login-shell">
+    <form class="login-card panel" method="post" action="/login">
+      <div class="login-head">
+        <div class="login-brand">
+          <span class="brand-mark brand-folded" aria-hidden="true">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor">
+              <path d="M22 7H52V47L42 57H12V17Z" fill="none" stroke="currentColor" stroke-width="5" stroke-linejoin="round"/>
+              <circle cx="32" cy="20.5" r="3.5"/>
+              <path d="M24 29.5 35.5 28V42.5Q35.5 45 40 45V48H24V45Q28.5 45 28.5 42.5V33Q28.5 32 24 32Z"/>
+            </svg>
+          </span>
+          <div>
+            <h1 class="login-title">Info Hub</h1>
+            <p class="login-sub" data-zh="个人知识与消息工作台">Personal intelligence workbench</p>
+          </div>
+        </div>
+        <div class="login-tools">
+          <button type="button" class="icon-btn" id="loginTheme" title="Toggle light / dark" aria-label="Toggle light / dark"></button>
+          <button type="button" class="btn ghost sm" id="loginLang">中文</button>
+        </div>
+      </div>
+
+      <input type="hidden" name="next" value="__NEXT__">
+
+      <div class="login-field">
+        <label for="u" data-zh="账号">Account</label>
+        <input id="u" class="input" name="username" autocomplete="username" required autofocus>
+      </div>
+
+      <div class="login-field">
+        <label for="p" data-zh="密码">Password</label>
+        <input id="p" class="input" name="password" type="password" autocomplete="current-password" required>
+      </div>
+
+      <button type="submit" class="primary-btn login-submit" data-zh="登录">Log in</button>
+      <div class="login-err" role="alert">__ERROR__</div>
+    </form>
+  </main>
+
+  <script>
+  (() => {
+    const ZH = {
+      "Wrong account or password.": "账号或密码错误。",
+      "Too many attempts. Try again in 15 minutes.": "尝试次数过多，请 15 分钟后再试。",
+    };
+    const root = document.documentElement;
+    const errEl = document.querySelector(".login-err");
+    const rawErr = (errEl.textContent || "").trim();
+    const nodes = document.querySelectorAll("[data-zh]");
+    nodes.forEach((n) => n.setAttribute("data-en", n.textContent));
+
+    const sunIcon = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
+    const moonIcon = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
+
+    function applyTheme(theme) {
+      const next = theme === "dark" ? "dark" : "light";
+      root.setAttribute("data-theme", next);
+      try { localStorage.setItem("theme", next); } catch (_) {}
+      const btn = document.getElementById("loginTheme");
+      btn.textContent = "";
+      const tpl = document.createElement("template");
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(next === "light" ? moonIcon : sunIcon, "image/svg+xml");
+      btn.append(document.importNode(doc.documentElement, true));
+    }
+
+    function applyLang(lang) {
+      const zh = lang === "zh";
+      nodes.forEach((n) => { n.textContent = n.getAttribute(zh ? "data-zh" : "data-en"); });
+      errEl.textContent = zh && ZH[rawErr] ? ZH[rawErr] : (rawErr === "__ERROR__" ? "" : rawErr);
+      root.lang = zh ? "zh-CN" : "en";
+      document.title = zh ? "Info Hub · 登录" : "Info Hub · Login";
+      document.getElementById("loginLang").textContent = zh ? "EN" : "中文";
+    }
+
+    let lang = null;
+    try { lang = localStorage.getItem("lang"); } catch (_) {}
+    if (lang !== "zh" && lang !== "en") lang = /^zh/i.test(navigator.language || "") ? "zh" : "en";
+    applyLang(lang);
+
+    let theme = "light";
+    try { theme = localStorage.getItem("theme") || "light"; } catch (_) {}
+    applyTheme(theme);
+
+    let preset = "linear-precision";
+    try { preset = localStorage.getItem("stylePreset") || "linear-precision"; } catch (_) {}
+    root.setAttribute("data-style-preset", preset);
+
+    document.getElementById("loginLang").addEventListener("click", () => {
+      lang = lang === "zh" ? "en" : "zh";
+      try { localStorage.setItem("lang", lang); } catch (_) {}
+      applyLang(lang);
+    });
+    document.getElementById("loginTheme").addEventListener("click", () => {
+      applyTheme(root.getAttribute("data-theme") === "light" ? "dark" : "light");
+    });
+  })();
+  </script>
+</body>
+</html>
