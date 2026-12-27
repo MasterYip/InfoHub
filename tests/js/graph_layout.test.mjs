@@ -6,7 +6,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 const { GRAPH_DEF, GRAPH_RANGE, graphControl } = await import("../../web/js/state.js");
-const { graphLabelLayout, graphPhysicsStep, graphWrapTitle, messageRadius } = await import("../../web/js/views/graph.js");
+const { createGraphPointerController, graphLabelLayout, graphPhysicsStep, graphWrapTitle, messageRadius } = await import("../../web/js/views/graph.js");
 
 const makeNode = (id, x, y, extra = {}) => ({
   id,
@@ -228,5 +228,92 @@ describe("F-0349 parity regressions (graph pin, gantt tokens, desktop brand drag
     assert.match(appSrc, /target\.closest\?\.\("#app-brand"\)/);
     assert.match(appSrc, /pendingBrandDrag/);
     assert.ok(!appSrc.includes('closest?.("#app-brand,button'), "#app-brand must not be excluded from drag targets");
+  });
+});
+
+describe("ARK-aligned graph right-click drag pan", () => {
+  it("pans on right-drag even starting on a node and suppresses context menu after movement", () => {
+    const node = makeNode(42, 100, 100);
+    const view = { tx: 10, ty: 20, s: 1 };
+    const opened = [];
+    const menus = [];
+    const cursors = [];
+    const ctrl = createGraphPointerController({
+      view,
+      pick: () => node,
+      toWorld: (e) => ({ x: e.clientX - view.tx, y: e.clientY - view.ty }),
+      setCursor: (c) => cursors.push(c),
+      onOpenUnit: (id) => opened.push(id),
+      onShowMenu: (_e, n) => menus.push(n.id),
+    });
+
+    ctrl.onMouseDown({ button: 2, clientX: 110, clientY: 120, preventDefault() {} });
+    assert.equal(ctrl.active, true);
+    assert.equal(ctrl.dragNode, null);
+    assert.equal(cursors.at(-1), "grabbing");
+    // Simulate early Linux/Firefox contextmenu before release.
+    ctrl.onContextMenu({ button: 2, clientX: 110, clientY: 120, preventDefault() {} });
+    assert.equal(menus.length, 0);
+    ctrl.onMouseMove({ clientX: 150, clientY: 140 });
+    assert.deepEqual(view, { tx: 50, ty: 40, s: 1 });
+    ctrl.onMouseUp({ button: 2, clientX: 150, clientY: 140 });
+    assert.equal(ctrl.active, false);
+    assert.equal(menus.length, 0, "right-drag must not open context menu");
+    // Simulate Windows post-mouseup contextmenu; must be suppressed once.
+    ctrl.onContextMenu({ button: 2, clientX: 150, clientY: 140, preventDefault() {} });
+    assert.equal(menus.length, 0);
+    assert.equal(opened.length, 0);
+  });
+
+  it("opens context menu on right-click without drag (both Linux early and Windows late event orders)", () => {
+    const node = makeNode(7, 50, 50);
+    const view = { tx: 0, ty: 0, s: 1 };
+    const menus = [];
+    const ctrl = createGraphPointerController({
+      view,
+      pick: () => node,
+      toWorld: (e) => ({ x: e.clientX, y: e.clientY }),
+      onShowMenu: (_e, n) => menus.push(n.id),
+    });
+
+    // Linux/Firefox order: mousedown -> contextmenu -> mouseup
+    ctrl.onMouseDown({ button: 2, clientX: 50, clientY: 50, preventDefault() {} });
+    ctrl.onContextMenu({ button: 2, clientX: 50, clientY: 50, preventDefault() {} });
+    assert.equal(menus.length, 0);
+    ctrl.onMouseUp({ button: 2, clientX: 51, clientY: 50 });
+    assert.deepEqual(menus, [7]);
+
+    // Windows order: mousedown -> mouseup -> contextmenu
+    ctrl.onMouseDown({ button: 2, clientX: 50, clientY: 50, preventDefault() {} });
+    ctrl.onMouseUp({ button: 2, clientX: 50, clientY: 51 });
+    ctrl.onContextMenu({ button: 2, clientX: 50, clientY: 51, preventDefault() {} });
+    assert.deepEqual(menus, [7, 7]);
+  });
+
+  it("moves node on left-drag without opening it, and opens node on left-click within threshold", () => {
+    const node = makeNode(9, 100, 100);
+    const view = { tx: 0, ty: 0, s: 1 };
+    const opened = [];
+    const dragStates = [];
+    const ctrl = createGraphPointerController({
+      view,
+      pick: () => node,
+      toWorld: (e) => ({ x: e.clientX - view.tx, y: e.clientY - view.ty }),
+      onOpenUnit: (id) => opened.push(id),
+      onDragChange: (n) => dragStates.push(n?.id || null),
+    });
+
+    ctrl.onMouseDown({ button: 0, clientX: 100, clientY: 100 });
+    ctrl.onMouseMove({ clientX: 120, clientY: 115 });
+    assert.equal(node.p.x, 120);
+    assert.equal(node.p.y, 115);
+    assert.equal(node.p.pinned, false);
+    ctrl.onMouseUp({ button: 0, clientX: 120, clientY: 115 });
+    assert.equal(opened.length, 0);
+    assert.equal(dragStates.at(-1), null);
+
+    ctrl.onMouseDown({ button: 0, clientX: 120, clientY: 115 });
+    ctrl.onMouseUp({ button: 0, clientX: 121, clientY: 116 });
+    assert.deepEqual(opened, [9]);
   });
 });

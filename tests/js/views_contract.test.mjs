@@ -513,3 +513,32 @@ describe("Wave 2C-2 views behavioral smoke", () => {
     assert.equal(activeIntervals.size, 0);
   });
 });
+
+describe("base input reset specificity", () => {
+  it("wraps input :not(...) exclusions in :where(...) so .search-wrap .search-input and component inputs win", () => {
+    const css = fs.readFileSync(path.join(REPO_ROOT, "web", "css", "app.css"), "utf8");
+    assert.ok(
+      css.includes('input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]))'),
+      "base input reset must use :where(...) to keep (0,0,1) specificity",
+    );
+    assert.ok(
+      !css.includes('input:not([type="checkbox"]):not([type="radio"]):not([type="range"])'),
+      "legacy (0,3,1) input:not(...) selector must not remain in app.css",
+    );
+    assert.match(css, /\.search-wrap\s+\.search-input\s*\{[^}]*padding:\s*0\s+28px\s+0\s+30px/);
+  });
+});
+
+describe("D-0900 Today single-source-of-truth panel filters", () => {
+  it("removes duplicated inline typeChips / Activity in / hide_* from today.js and includes 1d in filter-popover.js", () => {
+    const todaySrc = fs.readFileSync(path.join(VIEWS_DIR, "today.js"), "utf8");
+    assert.ok(!todaySrc.includes("typeChips"), "today.js must not render duplicate inline typeChips");
+    assert.ok(!todaySrc.includes("todayHide"), "today.js must not read/write legacy todayHide dual state");
+    assert.ok(!todaySrc.includes("hide_todo"), "today.js must not pass hide_* query params");
+    assert.ok(!todaySrc.includes('"Activity in"'), "today.js must not render duplicate Activity in buttons");
+    assert.ok(todaySrc.includes("data-filter-summary"), "today.js must render compact summary bar when filters are active");
+
+    const popSrc = fs.readFileSync(path.join(WEB_JS_DIR, "components", "filter-popover.js"), "utf8");
+    assert.match(popSrc, /\[1,\s*"1d"\]/, "filter-popover.js must include 1d activity window option");
+  });
+});

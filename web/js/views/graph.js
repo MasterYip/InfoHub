@@ -212,6 +212,202 @@ function readThemePalette() {
   return { isLight, ink, bg, edge, halo };
 }
 
+/**
+ * Pointer interaction controller aligned with ARK-Studio's graph view:
+ * - Right-drag anywhere (node or empty canvas) pans the view.
+ * - Right-click without moving opens the node context menu (handles both
+ *   Firefox/Linux early contextmenu and Windows post-mouseup contextmenu).
+ * - Middle-drag also pans.
+ * - Left-drag on a node moves it without permanently pinning it; left-click
+ *   within threshold opens the unit. Left-drag on empty canvas still pans.
+ */
+export function createGraphPointerController({
+  view,
+  pick,
+  toWorld,
+  setCursor = () => {},
+  onOpenUnit = () => {},
+  onShowMenu = () => {},
+  onHover = () => {},
+  onWakeAlpha = () => {},
+  onDragChange = () => {},
+} = {}) {
+  let drag = null;
+  let pan = null;
+  let suppressContextMenu = false;
+
+  const setDrag = (next) => {
+    drag = next;
+    onDragChange(drag?.node || null);
+  };
+
+  const restoreCursor = (e) => {
+    if (!e) {
+      setCursor("grab");
+      return;
+    }
+    const h = pick(toWorld(e));
+    setCursor(h ? "pointer" : "grab");
+  };
+
+  return {
+    get active() {
+      return !!(drag || pan);
+    },
+    get dragNode() {
+      return drag?.node || null;
+    },
+    onMouseDown(e) {
+      if (e.button === 2) {
+        e.preventDefault?.();
+        suppressContextMenu = false;
+        setDrag(null);
+        pan = {
+          right: true,
+          middle: false,
+          moved: false,
+          contextMenuPending: false,
+          startX: e.clientX,
+          startY: e.clientY,
+          ox: view.tx,
+          oy: view.ty,
+        };
+        setCursor("grabbing");
+        return;
+      }
+      if (e.button === 1) {
+        e.preventDefault?.();
+        setDrag(null);
+        pan = {
+          right: false,
+          middle: true,
+          moved: false,
+          contextMenuPending: false,
+          startX: e.clientX,
+          startY: e.clientY,
+          ox: view.tx,
+          oy: view.ty,
+        };
+        setCursor("grabbing");
+        return;
+      }
+      if (e.button !== 0) return;
+      const w = toWorld(e);
+      const n = pick(w);
+      if (n) {
+        pan = null;
+        setDrag({
+          node: n,
+          moved: false,
+          startX: e.clientX,
+          startY: e.clientY,
+          dx: n.p.x - w.x,
+          dy: n.p.y - w.y,
+        });
+      } else {
+        setDrag(null);
+        pan = {
+          right: false,
+          middle: false,
+          moved: false,
+          contextMenuPending: false,
+          startX: e.clientX,
+          startY: e.clientY,
+          ox: view.tx,
+          oy: view.ty,
+        };
+      }
+      setCursor("grabbing");
+    },
+    onMouseMove(e) {
+      if (drag) {
+        const dx = e.clientX - drag.startX;
+        const dy = e.clientY - drag.startY;
+        if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+        const w = toWorld(e);
+        drag.node.p.x = w.x + drag.dx;
+        drag.node.p.y = w.y + drag.dy;
+        drag.node.p.vx = 0;
+        drag.node.p.vy = 0;
+        onWakeAlpha(0.3);
+        return;
+      }
+      if (pan) {
+        const dx = e.clientX - pan.startX;
+        const dy = e.clientY - pan.startY;
+        if (Math.abs(dx) + Math.abs(dy) > 3) pan.moved = true;
+        view.tx = pan.ox + dx;
+        view.ty = pan.oy + dy;
+        return;
+      }
+      const h = pick(toWorld(e));
+      onHover(h);
+    },
+    onMouseUp(e, { cancelled = false } = {}) {
+      if (!cancelled && e && e.button !== 0 && e.button !== 1 && e.button !== 2) return;
+      if (pan) {
+        const cur = pan;
+        if (!cancelled && e && e.button === 2 && !cur.right) return;
+        if (!cancelled && e && e.button === 1 && !cur.middle) return;
+        if (!cancelled && e && e.button === 0 && (cur.right || cur.middle)) return;
+        if (!cancelled && e && Math.abs(e.clientX - cur.startX) + Math.abs(e.clientY - cur.startY) > 5) {
+          cur.moved = true;
+        }
+        pan = null;
+        restoreCursor(e);
+        if (cur.right) {
+          suppressContextMenu = cur.moved || cancelled || cur.contextMenuPending;
+          if (!cur.moved && !cancelled && cur.contextMenuPending && e) {
+            const n = pick(toWorld(e));
+            if (n) onShowMenu(e, n);
+          }
+          return;
+        }
+        if (!cur.moved && !cancelled && !cur.middle && e) {
+          const n = pick(toWorld(e));
+          if (n) onOpenUnit(n.id, { x: e.clientX, y: e.clientY });
+        }
+        return;
+      }
+      if (drag) {
+        if (!cancelled && e && e.button !== 0) return;
+        const cur = drag;
+        if (!cancelled && e && Math.abs(e.clientX - cur.startX) + Math.abs(e.clientY - cur.startY) > 5) {
+          cur.moved = true;
+        }
+        setDrag(null);
+        restoreCursor(e);
+        if (!cur.moved && !cancelled && e) {
+          onOpenUnit(cur.node.id, { x: e.clientX, y: e.clientY });
+        }
+      }
+    },
+    onContextMenu(e) {
+      e.preventDefault?.();
+      if (pan?.right) {
+        pan.contextMenuPending = true;
+        return;
+      }
+      if (suppressContextMenu && (e.button === 2 || e.button === undefined)) {
+        suppressContextMenu = false;
+        return;
+      }
+      const n = pick(toWorld(e));
+      if (n) onShowMenu(e, n);
+    },
+    onMouseLeave() {
+      if (!drag && !pan) onHover(null);
+    },
+    cancel() {
+      if (pan?.right) suppressContextMenu = true;
+      pan = null;
+      setDrag(null);
+      setCursor("grab");
+      onHover(null);
+    },
+  };
+}
+
 export async function renderGraph(container, ctx, opts = {}) {
   const preloaded = opts && Array.isArray(opts.nodes) ? opts : null;
   const baseQ = typeof opts === "string" ? opts : (opts?.query || exploreQuery());
@@ -226,9 +422,7 @@ export async function renderGraph(container, ctx, opts = {}) {
   const view = { tx: 0, ty: 0, s: 1 };
   let alpha = 1;
   let hover = null;
-  let drag = null;
-  let pan = null;
-  let panned = false;
+  let dragNode = null;
   let W = 0;
   let H = 0;
   const dpr = Math.max(1, globalThis.devicePixelRatio || 1);
@@ -304,7 +498,7 @@ export async function renderGraph(container, ctx, opts = {}) {
   );
 
   const countEl = el("div", { class: "graph-count" });
-  const hintEl = el("div", { class: "graph-hint" }, ctx.t("drag to pan · scroll to zoom · drag a node to move it · click to open"));
+  const hintEl = el("div", { class: "graph-hint" }, ctx.t("right-drag to pan · scroll to zoom · drag a node to move it · click to open"));
   const legendEl = el(
     "div",
     { class: "graph-legend" },
@@ -474,12 +668,18 @@ export async function renderGraph(container, ctx, opts = {}) {
   };
 
   let timer = 0;
+  let onWinMove = null;
+  let onWinUp = null;
+  let onWinBlur = null;
   const cleanup = () => {
     if (stopped) return;
     stopped = true;
     ro.disconnect();
     clearInterval(timer);
     if (rafId) cancelAnimationFrame(rafId);
+    if (onWinMove) window.removeEventListener("mousemove", onWinMove);
+    if (onWinUp) window.removeEventListener("mouseup", onWinUp);
+    if (onWinBlur) window.removeEventListener("blur", onWinBlur);
   };
   ctx.signal?.addEventListener?.("abort", cleanup, { once: true });
 
@@ -494,7 +694,7 @@ export async function renderGraph(container, ctx, opts = {}) {
     lastFrame = ts;
     while (elapsed >= 1000 / 60) {
       if (alpha >= 0.02) {
-        graphPhysicsStep(nodes, edges, state.graphCfg, W, H, alpha, drag?.node || null);
+        graphPhysicsStep(nodes, edges, state.graphCfg, W, H, alpha, dragNode);
         alpha *= 0.985;
       }
       elapsed -= 1000 / 60;
@@ -523,64 +723,46 @@ export async function renderGraph(container, ctx, opts = {}) {
     return best;
   };
 
-  cv.onmousedown = (e) => {
-    if (e.button !== 0) return;
-    const w = toWorld(e);
-    const n = pick(w);
-    if (n) drag = { node: n, dx: n.p.x - w.x, dy: n.p.y - w.y };
-    else pan = { x: e.clientX - view.tx, y: e.clientY - view.ty };
-    panned = false;
-  };
-  cv.onmousemove = (e) => {
-    const w = toWorld(e);
-    if (drag) {
-      drag.node.p.x = w.x + drag.dx;
-      drag.node.p.y = w.y + drag.dy;
-      drag.node.p.vx = 0;
-      drag.node.p.vy = 0;
-      alpha = Math.max(alpha, 0.3);
-      panned = true;
-    } else if (pan) {
-      view.tx = e.clientX - pan.x;
-      view.ty = e.clientY - pan.y;
-      panned = true;
-    } else {
-      const h = pick(w);
-      if (h !== hover) {
-        hover = h;
-        cv.style.cursor = h ? "pointer" : "grab";
-        cv.title = h
-          ? `${h.title || ""}\n`
-            + ctx.t("{n} messages total · {direct} direct · {sub} subtopics", {
-              n: h.n_messages || 0,
-              direct: h.n_direct_messages || 0,
-              sub: h.n_descendants || 0,
-            })
-            + (h.seed !== false ? "" : ctx.t(" · context node"))
-          : "";
-      }
-    }
-  };
-  cv.onmouseup = (e) => {
-    if (e.button !== 0) return;
-    const anchor = { x: e.clientX, y: e.clientY };
-    if (drag && !panned) ctx.openUnit(drag.node.id, anchor);
-    else if (pan && !panned) {
-      const n = pick(toWorld(e));
-      if (n) ctx.openUnit(n.id, anchor);
-    }
-    drag = null;
-    pan = null;
-  };
-  cv.onmouseleave = () => {
-    drag = null;
-    pan = null;
-    hover = null;
-  };
-  cv.oncontextmenu = (e) => {
-    const n = pick(toWorld(e));
-    if (n) ctx.showUnitMenu(e, n);
-  };
+  const pointer = createGraphPointerController({
+    view,
+    pick,
+    toWorld,
+    setCursor: (c) => { cv.style.cursor = c; },
+    onOpenUnit: (id, anchor) => ctx.openUnit(id, anchor),
+    onShowMenu: (e, n) => ctx.showUnitMenu(e, n),
+    onWakeAlpha: (v) => { alpha = Math.max(alpha, v); },
+    onDragChange: (n) => { dragNode = n; },
+    onHover: (h) => {
+      if (h === hover) return;
+      hover = h;
+      cv.style.cursor = h ? "pointer" : "grab";
+      cv.title = h
+        ? `${h.title || ""}\n`
+          + ctx.t("{n} messages total · {direct} direct · {sub} subtopics", {
+            n: h.n_messages || 0,
+            direct: h.n_direct_messages || 0,
+            sub: h.n_descendants || 0,
+          })
+          + (h.seed !== false ? "" : ctx.t(" · context node"))
+        : "";
+    },
+  });
+
+  onWinMove = (e) => { if (pointer.active) pointer.onMouseMove(e); };
+  onWinUp = (e) => { if (pointer.active) pointer.onMouseUp(e); };
+  onWinBlur = () => { if (pointer.active) pointer.cancel(); };
+  window.addEventListener("mousemove", onWinMove);
+  window.addEventListener("mouseup", onWinUp);
+  window.addEventListener("blur", onWinBlur);
+
+  cv.style.cursor = "grab";
+  cv.ondragstart = (e) => e.preventDefault();
+  cv.onauxclick = (e) => { if (e.button === 1 || e.button === 2) e.preventDefault(); };
+  cv.onmousedown = (e) => pointer.onMouseDown(e);
+  cv.onmousemove = (e) => { if (!pointer.active) pointer.onMouseMove(e); };
+  cv.onmouseup = (e) => pointer.onMouseUp(e);
+  cv.onmouseleave = () => pointer.onMouseLeave();
+  cv.oncontextmenu = (e) => pointer.onContextMenu(e);
   cv.onwheel = (e) => {
     e.preventDefault();
     const rect = cv.getBoundingClientRect();

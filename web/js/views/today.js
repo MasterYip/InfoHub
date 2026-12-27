@@ -2,19 +2,17 @@
 // SPDX-License-Identifier: MIT
 // Today view: 3-column workspace (To do, Schedule, Recent) with D-0887 per-lane filters.
 
-import { el, kColor } from "../dom-core.js";
+import { el } from "../dom-core.js";
 import {
   ALL_KINDS,
   PAGE_STEP,
-  RECENT_WINDOWS,
   buildUnitQuery,
   countActiveFilters,
   effectiveScope,
   getPanelFilter,
   resetPanelFilter,
-  saveTodayHide,
+  resolvePanelFilter,
   saveTodayOpen,
-  setRecentDays,
   setServerScope,
   state,
 } from "../state.js";
@@ -120,16 +118,58 @@ function applyPanelFilterToUnits(units, panelCfg, nowTs, { applyDue = true } = {
   };
 }
 
-function needsServerRefetch(panelCfg, serverScope, baseDays) {
+function needsServerRefetch(panelCfg, serverScope, baseDays, { checkDue = true } = {}) {
   if (effectiveScope(panelCfg) !== serverScope) return true;
   if ((panelCfg.statuses || []).some((s) => s !== "open")) return true;
-  if (panelCfg.activitySince || panelCfg.activityUntil || panelCfg.dueSince || panelCfg.dueUntil) return true;
+  if (panelCfg.activitySince || panelCfg.activityUntil) return true;
   if (baseDays > 0 && (panelCfg.activityDays === 0 || panelCfg.activityDays > baseDays)) return true;
-  if (panelCfg.dueDays === 0 || panelCfg.dueDays > 7) return true;
+  if (checkDue) {
+    if (panelCfg.dueSince || panelCfg.dueUntil) return true;
+    if (panelCfg.dueDays === 0 || panelCfg.dueDays > 7) return true;
+  }
   return false;
 }
 
-function filterStatusRow(ctx, panelId, shown, total, panelCfg, isFiltered) {
+function summarizeWindow(ctx, days, since, until) {
+  if (since || until) return `${since || "…"} → ${until || "…"}`;
+  if (!days) return ctx.t("All");
+  return ctx.t(`${days}d`);
+}
+
+function activeFilterSummary(ctx, panelId, panelCfg, { showDue = true } = {}) {
+  const base = resolvePanelFilter(panelId, { saved: {} });
+  const parts = [];
+  if (panelCfg.scopeMode !== base.scopeMode) {
+    parts.push(`${ctx.t("Scope")}: ${ctx.t(panelCfg.scopeMode === "all" ? "Everything" : "For me")}`);
+  }
+  const sameSet = (a, b) => a.length === b.length && a.every((v) => b.includes(v));
+  if (!sameSet(panelCfg.kinds || [], base.kinds || [])) {
+    const ks = panelCfg.kinds || [];
+    const label = ks.length === 0 ? ctx.t("None") : ks.length <= 2 ? ks.map((k) => ctx.kindName(k)).join(", ") : `${ks.length}`;
+    parts.push(`${ctx.t("Types")}: ${label}`);
+  }
+  if (!sameSet(panelCfg.statuses || [], base.statuses || [])) {
+    const ss = panelCfg.statuses || [];
+    parts.push(`${ctx.t("Statuses")}: ${ss.length ? ss.join(", ") : ctx.t("None")}`);
+  }
+  if (panelCfg.activityDays !== base.activityDays || panelCfg.activitySince !== base.activitySince || panelCfg.activityUntil !== base.activityUntil) {
+    parts.push(`${ctx.t("Activity")}: ${summarizeWindow(ctx, panelCfg.activityDays, panelCfg.activitySince, panelCfg.activityUntil)}`);
+  }
+  if (showDue && (panelCfg.dueDays !== base.dueDays || panelCfg.dueSince !== base.dueSince || panelCfg.dueUntil !== base.dueUntil)) {
+    parts.push(`${ctx.t("Due")}: ${summarizeWindow(ctx, panelCfg.dueDays, panelCfg.dueSince, panelCfg.dueUntil)}`);
+  }
+  if (showDue && panelCfg.includeOverdue !== base.includeOverdue) {
+    parts.push(panelCfg.includeOverdue ? ctx.t("Include overdue") : `${ctx.t("No")} ${ctx.t("overdue")}`);
+  }
+  if (showDue && panelCfg.includeUndated !== base.includeUndated) {
+    parts.push(panelCfg.includeUndated ? ctx.t("Include undated") : `${ctx.t("No")} ${ctx.t("undated")}`);
+  }
+  if (panelCfg.sort !== base.sort) parts.push(`${ctx.t("Sort")}: ${panelCfg.sort}`);
+  if (panelCfg.pageSize !== base.pageSize) parts.push(`${ctx.t("Page size")}: ${panelCfg.pageSize}`);
+  return parts;
+}
+
+function filterStatusRow(ctx, panelId, shown, total, panelCfg, isFiltered, { showDue = true } = {}) {
   if (!isFiltered) return null;
   const reset = () => {
     resetPanelFilter(panelId);
@@ -148,10 +188,12 @@ function filterStatusRow(ctx, panelId, shown, total, panelCfg, isFiltered) {
     });
     ctx.render(true);
   };
+  const summary = activeFilterSummary(ctx, panelId, panelCfg, { showDue });
   return el(
     "div",
-    { class: "lane-tools", role: "status" },
+    { class: "lane-tools", role: "status", "data-filter-summary": panelId },
     el("span", { class: "status" }, ctx.t("Showing {shown} / matching {total}", { shown, total })),
+    ...summary.map((text) => el("span", { class: "chip on" }, text)),
     el("button", { type: "button", class: "btn ghost sm", onclick: reset }, ctx.t("Reset")),
     total === 0 ? el("button", { type: "button", class: "btn ghost sm", onclick: widen }, ctx.t("All time")) : null,
   );
@@ -166,51 +208,6 @@ function syncScopeButtons(scope) {
     btn.classList.toggle("on", on);
     btn.setAttribute("aria-pressed", String(on));
   });
-}
-
-function typeChips(ctx, laneKey, counts) {
-  const types = Object.keys(counts || {}).sort((a, b) => counts[b] - counts[a] || a.localeCompare(b));
-  if (!types.length) return null;
-  const off = new Set(state.todayHide[laneKey] || []);
-  const allOn = types.every((k) => !off.has(k));
-  const update = (next) => {
-    state.todayHide[laneKey] = [...next];
-    saveTodayHide();
-    if (laneKey === "recent") state.todayPage.units = PAGE_STEP;
-    ctx.render(true);
-  };
-  return el(
-    "div",
-    { class: "lane-tools type-chips", role: "group", "aria-label": ctx.t("Filter by type") },
-    el(
-      "button",
-      {
-        type: "button",
-        class: `chip kind-chip${allOn ? " on" : ""}`,
-        "aria-pressed": String(allOn),
-        title: ctx.t(allOn ? "Hide every type" : "Show every type"),
-        onclick: () => update(allOn ? new Set([...off, ...types]) : new Set([...off].filter((k) => !types.includes(k)))),
-      },
-      ctx.t("All"),
-    ),
-    ...types.map((k) => el(
-      "button",
-      {
-        type: "button",
-        class: `chip kind-chip${off.has(k) ? "" : " on"}`,
-        "aria-pressed": String(!off.has(k)),
-        onclick: () => {
-          if (off.has(k)) off.delete(k);
-          else off.add(k);
-          update(off);
-        },
-      },
-      el("i", { class: "dot", style: `background:${kColor(k)}` }),
-      ctx.kindName(k),
-      " ",
-      el("i", { class: "cnt" }, counts[k]),
-    )),
-  );
 }
 
 function todaySection(key, title, count, nodes, { open = true, alert = false } = {}) {
@@ -245,9 +242,8 @@ function moreRow(ctx, shown, total, onMore) {
   );
 }
 
-function filteredEmpty(ctx, laneKey, panelId, activeCount) {
-  const hidden = (state.todayHide[laneKey] || []).length > 0;
-  if (!hidden && !activeCount) return null;
+function filteredEmpty(ctx, panelId, activeCount) {
+  if (!activeCount) return null;
   return el(
     "div",
     { class: "empty" },
@@ -255,27 +251,14 @@ function filteredEmpty(ctx, laneKey, panelId, activeCount) {
     el(
       "div",
       { class: "acts", style: "justify-content:center;margin-top:8px" },
-      hidden
-        ? el("button", {
-            type: "button",
-            class: "btn ghost sm",
-            onclick: () => {
-              state.todayHide[laneKey] = [];
-              saveTodayHide();
-              ctx.render(true);
-            },
-          }, ctx.t("Show every type"))
-        : null,
-      activeCount > 0
-        ? el("button", {
-            type: "button",
-            class: "btn ghost sm",
-            onclick: () => {
-              resetPanelFilter(panelId);
-              ctx.render(true);
-            },
-          }, ctx.t("Reset"))
-        : null,
+      el("button", {
+        type: "button",
+        class: "btn ghost sm",
+        onclick: () => {
+          resetPanelFilter(panelId);
+          ctx.render(true);
+        },
+      }, ctx.t("Reset")),
     ),
   );
 }
@@ -317,16 +300,13 @@ export async function render(container, ctx) {
   const schOverrides = countActiveFilters("today:schedule", schCfg);
   const recOverrides = countActiveFilters("today:recent", recCfg);
 
+  const recDays = recCfg.activitySince || recCfg.activityUntil ? 0 : (recCfg.activityDays ?? 7);
   const q = new URLSearchParams({
-    days: String(state.recentDays),
+    days: String(recDays),
     limit: String(state.todayPage.units),
     msg_limit: String(state.todayPage.messages),
   });
   if (state.scope) q.set("scope", state.scope);
-  for (const key of ["todo", "schedule", "recent"]) {
-    const hidden = state.todayHide[key] || [];
-    if (hidden.length) q.set(`hide_${key}`, hidden.join(","));
-  }
 
   const d = await ctx.api(`/api/today?${q}`, undefined, { signal: ctx.signal });
   if (ctx.signal?.aborted) return;
@@ -348,7 +328,6 @@ export async function render(container, ctx) {
   const T = d.todo || { overdue: [], upcoming: [], undated: [] };
   const S = d.schedule || { now: [], upcoming: [], tbd: [], past: [] };
   const R = d.recent || { messages: [], messages_total: 0, units: [], units_total: 0 };
-  const TY = d.types || {};
 
   const todoBaseAll = [...(T.overdue || []), ...(T.upcoming || []), ...(T.undated || [])];
   const schBaseAll = [...(S.now || []), ...(S.upcoming || []), ...(S.tbd || []), ...(S.past || [])];
@@ -357,7 +336,7 @@ export async function render(container, ctx) {
   const [todoOverrideRaw, schOverrideRaw, recOverrideRaw] = await Promise.all([
     todoOverrides > 0 && needsServerRefetch(todoCfg, activeScope, 7) ? fetchOverrideUnits(ctx, todoCfg, todoBaseAll) : null,
     schOverrides > 0 && needsServerRefetch(schCfg, activeScope, 7) ? fetchOverrideUnits(ctx, schCfg, schBaseAll) : null,
-    recOverrides > 0 && needsServerRefetch(recCfg, activeScope, state.recentDays || 0) ? fetchOverrideUnits(ctx, recCfg, recBaseAll) : null,
+    recOverrides > 0 && needsServerRefetch(recCfg, activeScope, recDays, { checkDue: false }) ? fetchOverrideUnits(ctx, recCfg, recBaseAll) : null,
   ]);
   if (ctx.signal?.aborted) return;
 
@@ -400,13 +379,12 @@ export async function render(container, ctx) {
     todoOverrides > 0 ? `${todoShown}/${todoMatch}` : todoShown,
     [
       filterStatusRow(ctx, "today:todo", todoShown, todoMatch, todoCfg, todoOverrides > 0),
-      typeChips(ctx, "todo", TY.todo),
       todaySection("todo:overdue", ctx.t("Overdue"), todoOverdue.length, todoOverdue.map(todoCard), { alert: true }),
       ...byRange(todoUpcoming, (u) => u.due_at || u.start_at).map((r) =>
         todaySection(`todo:${r.key}`, ctx.t(r.label), r.items.length, r.items.map(todoCard)),
       ),
       todaySection("todo:undated", ctx.t("No due date"), todoUndated.length, todoUndated.map(todoCard)),
-      todoShown ? null : filteredEmpty(ctx, "todo", "today:todo", todoOverrides),
+      todoShown ? null : filteredEmpty(ctx, "today:todo", todoOverrides),
     ].filter(Boolean),
     { empty: ctx.t("Nothing to do. 🎉"), headerRight: todoBtn },
   );
@@ -468,14 +446,13 @@ export async function render(container, ctx) {
     schOverrides > 0 ? `${schShown}/${schMatch}` : schShown,
     [
       filterStatusRow(ctx, "today:schedule", schShown, schMatch, schCfg, schOverrides > 0),
-      typeChips(ctx, "schedule", TY.schedule),
       todaySection("sch:now", ctx.t("Happening now"), schNow.length, schNow.map(schCard), { alert: true }),
       ...byRange(schUpcoming, (u) => (u.kind === "event" ? u.start_at : (u.due_at || u.start_at))).map((r) =>
         todaySection(`sch:${r.key}`, ctx.t(r.label), r.items.length, dated(r.items)),
       ),
       todaySection("sch:tbd", ctx.t("Time to be decided"), schTbd.length, schTbd.map(schCard)),
       todaySection("sch:past", ctx.t("Past, not closed yet"), schPast.length, schPast.map(schCard), { open: false }),
-      schShown ? null : filteredEmpty(ctx, "schedule", "today:schedule", schOverrides),
+      schShown ? null : filteredEmpty(ctx, "today:schedule", schOverrides),
     ].filter(Boolean),
     { empty: ctx.t("Nothing scheduled."), headerRight: schBtn },
   );
@@ -494,24 +471,6 @@ export async function render(container, ctx) {
     recUnits = res.items;
     recUnitsTotal = res.total;
   }
-
-  const windows = el(
-    "div",
-    { class: "lane-tools" },
-    el("span", { class: "status" }, ctx.t("Activity in")),
-    ...RECENT_WINDOWS.map((days) => el(
-      "button",
-      {
-        type: "button",
-        class: `chip${state.recentDays === days ? " on" : ""}`,
-        onclick: () => {
-          setRecentDays(days);
-          ctx.render(true);
-        },
-      },
-      days === 1 ? ctx.t("1 day") : days ? ctx.t("{n} days", { n: days }) : ctx.t("All time"),
-    )),
-  );
 
   const promote = (m) => el("button", {
     type: "button",
@@ -540,9 +499,7 @@ export async function render(container, ctx) {
     ctx.t("Recent"),
     recOverrides > 0 ? `${recShownCount}/${recTotalCount}` : recTotalCount,
     [
-      filterStatusRow(ctx, "today:recent", recShownCount, recTotalCount, recCfg, recOverrides > 0),
-      windows,
-      typeChips(ctx, "recent", TY.recent),
+      filterStatusRow(ctx, "today:recent", recShownCount, recTotalCount, recCfg, recOverrides > 0, { showDue: false }),
       todaySection("rec:messages", ctx.t("Flagged messages, not organized yet"), recMsgsTotal, [
         ...recMsgs.map((m) => ctx.msgCard(m, { extra: promote(m) })),
         moreRow(ctx, recMsgs.length, recMsgsTotal, () => {
@@ -558,7 +515,7 @@ export async function render(container, ctx) {
           })
         : null,
       !recMsgsTotal && !recUnitsTotal
-        ? (filteredEmpty(ctx, "recent", "today:recent", recOverrides) || el("div", { class: "empty" }, ctx.t("Nothing new in this period.")))
+        ? (filteredEmpty(ctx, "today:recent", recOverrides) || el("div", { class: "empty" }, ctx.t("Nothing new in this period.")))
         : null,
     ].filter(Boolean),
     { headerRight: recBtn },

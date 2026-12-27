@@ -187,7 +187,7 @@ a:hover { text-decoration: underline; }
 
 /* Form controls */
 .input,
-input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"])),
 select,
 textarea {
   background: var(--input-bg);

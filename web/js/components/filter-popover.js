@@ -14,6 +14,7 @@ import {
 
 const FILTER_ICON = ["M22 3H2l8 9.46V19l4 2v-8.54L22 3z"];
 const WINDOWS = [
+  [1, "1d"],
   [7, "7d"],
   [14, "14d"],
   [30, "30d"],
@@ -72,7 +73,7 @@ function positionPopover(popover, anchor) {
 /**
  * Create a compact panel filter trigger button + popover.
  * Supports independent kind multi-select, status multi-select, scope inherit/override,
- * activity window vs due window (7d/14d/30d/All/Custom), sort, pageSize,
+ * activity window vs due window (1d/7d/14d/30d/All/Custom), sort, pageSize,
  * "Showing N / matching M" status readout, and Reset.
  */
 export function createFilterButton({
