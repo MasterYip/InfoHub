@@ -54,8 +54,14 @@ jobs:
       - name: Ruff Python static check
         run: |
           set -euo pipefail
+          shopt -s nullglob
           python3 -m pip install --quiet --disable-pip-version-check ruff
-          ruff check --select E9,F63,F7,F82,W605 scripts/dev $(ls scripts/*_sidecar.py 2>/dev/null || true)
+          SIDECARS=(scripts/*_sidecar.py)
+          if [ "${#SIDECARS[@]}" -gt 0 ]; then
+            ruff check --select E9,F63,F7,F82,W605 scripts/dev "${SIDECARS[@]}"
+          else
+            ruff check --select E9,F63,F7,F82,W605 scripts/dev
+          fi
       - name: Biome Web JS static check
         run: |
           set -euo pipefail
@@ -137,6 +143,22 @@ jobs:
           set -euo pipefail
           go build -o "$RUNNER_TEMP/infohub" ./cmd/infohub
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -o "$RUNNER_TEMP/InfoHub-go.exe" ./cmd/infohub
+      - name: Check headless Chromium availability
+        run: |
+          set -euo pipefail
+          CHROME=""
+          for bin in chromium chromium-browser google-chrome google-chrome-stable; do
+            if command -v "$bin" >/dev/null 2>&1; then
+              CHROME="$(command -v "$bin")"
+              break
+            fi
+          done
+          if [ -n "$CHROME" ]; then
+            echo "Using Chromium binary: $CHROME"
+            "$CHROME" --version || true
+          else
+            echo "No preinstalled Chromium binary found in PATH; smoke script will check cache dirs." >&2
+          fi
       - name: Headless Chromium boot smoke
         run: python3 -B scripts/dev/smoke_browser_boot.py --binary "$RUNNER_TEMP/infohub" --require-browser
 

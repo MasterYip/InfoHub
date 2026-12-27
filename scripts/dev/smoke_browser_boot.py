@@ -8,7 +8,8 @@ free loopback port, verifies:
   1. Cold boot at `/` succeeds with 0 JS exceptions, 0 console.error, and 0 failed
      `.js`/`.css` loads.
   2. Tab navigation across today, explore, groups, live, chat, status, settings.
-  3. Light/dark theme switching.
+  3. Light/dark theme switching and extended UI interaction checks (Graph, Gantt,
+     Search, Filter popover bounds, and unit context menu bounds).
   4. Optional `--screenshots <dir>` capture across viewports, themes, and tabs.
 """
 from __future__ import annotations
@@ -222,22 +223,38 @@ def free_port() -> int:
         return int(s.getsockname()[1])
 
 
+ALLOWED_CHROME_NAMES = frozenset({"chrome", "chrome-headless-shell", "chromium", "chromium-browser", "headless_shell"})
+
+
+def read_tail(path: Path, max_lines: int = 40, max_chars: int = 2000) -> str:
+    if not path.is_file():
+        return "(missing)"
+    text = path.read_text(encoding="utf-8", errors="replace").strip()
+    if not text:
+        return "(empty)"
+    tail = "\n".join(text.splitlines()[-max_lines:])
+    return tail[-max_chars:] if len(tail) > max_chars else tail
+
+
 def find_chromium() -> str | None:
     for key in ("INFOHUB_SMOKE_CHROME", "ARK_SMOKE_CHROME", "CHROME"):
         env_bin = os.environ.get(key, "").strip()
         if env_bin and os.path.isfile(env_bin) and os.access(env_bin, os.X_OK):
             return env_bin
     for name in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable"):
-        found = shutil.which(name)
-        if found:
+        if found := shutil.which(name):
             return found
-    for pattern in (
-        os.path.expanduser("~/.cache/ms-playwright/chromium-*/chrome-linux/chrome"),
-        os.path.expanduser("~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome"),
-        os.path.expanduser("~/.cache/ms-playwright/chromium_headless_shell-*/chrome-linux/headless_shell"),
-    ):
-        for candidate in sorted(glob.glob(pattern), reverse=True):
-            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+    patterns = (
+        "~/.cache/ms-playwright/chromium-*/chrome-linux/chrome",
+        "~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome",
+        "~/.cache/ms-playwright/chromium_headless_shell-*/chrome-linux/headless_shell",
+        "~/.cache/google-chrome-for-testing*/**/chrome",
+        "~/.cache/google-chrome-for-testing*/**/chrome-headless-shell",
+        "~/.local/share/chrome*/**/chrome*",
+    )
+    for pattern in patterns:
+        for candidate in sorted(glob.glob(os.path.expanduser(pattern), recursive=True), reverse=True):
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK) and Path(candidate).name in ALLOWED_CHROME_NAMES:
                 return candidate
     return None
 
@@ -277,7 +294,7 @@ def seed_database(db_path: Path) -> None:
             (2, "event:weekly-sync", "event", "Engineering weekly sync", "Room 3B status check and roadmap review.",
              "open", "P2", now + 86400, now + 86400, now + 86400 + 3600, "rule", 0.9, now - 600, now - 600, now - 600, None, 1, 0),
             (3, "question:cache-ttl", "question", "Confirm cache TTL policy", "Agree on static asset retention window.",
-             "open", "P2", None, None, None, "rule", 0.7, now - 7200, now - 7200, now - 7200, None, 0, 0),
+             "open", "P2", now + 86400 * 3, None, None, "rule", 0.7, now - 7200, now - 7200, now - 7200, None, 0, 0),
         ]
         con.executemany(
             "INSERT INTO units(id, key, kind, title, summary, status, priority, due_at, start_at, end_at, origin, confidence, "
@@ -285,7 +302,11 @@ def seed_database(db_path: Path) -> None:
             "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             units,
         )
-        con.executemany("INSERT INTO unit_tags(unit_id, tag) VALUES(?,?)", [(1, "type:deadline"), (1, "source:demo"), (2, "source:demo")])
+        con.executemany(
+            "INSERT INTO unit_tags(unit_id, tag) VALUES(?,?)",
+            [(1, "type:deadline"), (1, "source:demo"), (2, "source:demo"), (2, "topic:engineering"), (3, "source:demo"), (3, "type:question")],
+        )
+        con.executemany("INSERT INTO unit_links(parent_id, child_id, relation) VALUES(?,?,?)", [(1, 2, "part_of"), (1, 3, "part_of")])
         con.executemany("INSERT INTO unit_messages(unit_id, message_id) VALUES(?,?)", [(1, 1), (2, 2)])
         con.execute(
             "INSERT INTO polls(layer, source, started_at, finished_at, status, stored, detail, error) "
@@ -346,16 +367,19 @@ def wait_page_ready(cdp: CDP, timeout_s: float = 20.0) -> None:
     deadline = time.time() + timeout_s
     while time.time() < deadline:
         cdp.drain(0.2)
-        ready = cdp.eval("document.readyState === 'complete' && Boolean(document.body && document.body.children.length > 0)")
+        ready = cdp.eval(
+            "document.readyState === 'complete' && Boolean(document.querySelector('#main')?.dataset?.tab)"
+        )
         if ready:
             return
     raise AssertionError(f"InfoHub page did not become ready within {timeout_s}s")
 
 
-def switch_tab(cdp: CDP, tab: str) -> None:
-    cdp.eval(
+def switch_tab(cdp: CDP, tab: str) -> str:
+    result = cdp.eval(
         f"""(() => {{
           const t = {json.dumps(tab)};
+          const tl = t.toLowerCase();
           const selectors = [
             `[data-tab="${{t}}"]`,
             `[data-view="${{t}}"]`,
@@ -367,11 +391,22 @@ def switch_tab(cdp: CDP, tab: str) -> None:
             const node = document.querySelector(sel);
             if (node) {{ node.click(); return sel; }}
           }}
+          const tabBtns = [...document.querySelectorAll('#tabs button[role="tab"], button[role="tab"]')];
+          const byText = tabBtns.find((b) => (b.textContent || '').trim().toLowerCase() === tl);
+          if (byText) {{ byText.click(); return `role=tab:${{tl}}`; }}
           location.hash = `#/${{t}}`;
           return 'hash';
         }})()"""
     )
-    cdp.drain(0.35)
+    deadline = time.time() + 10.0
+    while time.time() < deadline:
+        cdp.drain(0.15)
+        cur = cdp.eval("document.querySelector('#main')?.dataset?.tab || ''")
+        if cur == tab:
+            cdp.drain(0.2)
+            return str(result)
+    cdp.drain(0.25)
+    return str(result)
 
 
 def switch_theme(cdp: CDP, theme: str) -> None:
@@ -387,8 +422,141 @@ def switch_theme(cdp: CDP, theme: str) -> None:
     cdp.drain(0.25)
 
 
-def collect_failures(events: list[dict]) -> list[str]:
+def wait_for_js(cdp: CDP, expr: str, timeout_s: float = 10.0):
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        val = cdp.eval(expr)
+        if val:
+            return val
+        cdp.drain(0.15)
+    return None
+
+
+def _rect_snapshot_js(selector: str, check_visible: bool = False) -> str:
+    vis = "const cs = getComputedStyle(node); if (cs.display === 'none' || cs.visibility === 'hidden') return null;" if check_visible else ""
+    return (
+        f"(async () => {{ await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));"
+        f" const node = document.querySelector({json.dumps(selector)}); if (!node) return null; {vis}"
+        f" const r = node.getBoundingClientRect();"
+        f" return {{ left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height,"
+        f" vw: document.documentElement.clientWidth || window.innerWidth,"
+        f" vh: document.documentElement.clientHeight || window.innerHeight }}; }})()"
+    )
+
+
+def _in_viewport(rect: dict | None, tol: float = 2.0) -> tuple[bool, str]:
+    if not isinstance(rect, dict):
+        return False, "missing rect"
+    l, t, r, b = (float(rect.get(k, 0)) for k in ("left", "top", "right", "bottom"))
+    w, h, vw, vh = (float(rect.get(k, 0)) for k in ("width", "height", "vw", "vh"))
+    ok = w > 0 and h > 0 and l >= -tol and t >= -tol and r <= vw + tol and b <= vh + tol
+    return ok, f"rect=({l:.1f},{t:.1f},{r:.1f},{b:.1f}) size={w:.1f}x{h:.1f} vp={vw:.0f}x{vh:.0f}"
+
+
+def _click_explore_mode(cdp: CDP, label: str) -> bool:
+    return bool(cdp.eval(
+        f"(() => {{ const b = [...document.querySelectorAll('.mode-toggle button')]"
+        f".find((x) => (x.textContent || '').toLowerCase().includes({json.dumps(label)}));"
+        f" if (!b) return false; b.click(); return true; }})()"
+    ))
+
+
+def run_extended_checks(cdp: CDP) -> list[str]:
     failures: list[str] = []
+
+    # (a) Explore -> Graph mode: canvas renders with non-zero rect.
+    switch_tab(cdp, "explore")
+    if not _click_explore_mode(cdp, "graph"):
+        failures.append("Extended[graph]: could not find Graph mode toggle button")
+    elif not wait_for_js(
+        cdp,
+        "(() => { const cv = document.querySelector('.graph-host canvas');"
+        " const cnt = (document.querySelector('.graph-count')?.textContent || '').trim();"
+        " if (!cv || !cnt) return null; const r = cv.getBoundingClientRect();"
+        " return r.width > 0 && r.height > 0 ? { w: r.width, h: r.height, count: cnt } : null; })()",
+    ):
+        failures.append("Extended[graph]: canvas did not render with non-zero bounds or graph count stayed empty")
+
+    # (b) Explore -> Gantt mode: timeline container renders and scroll wrapper is not overflow:hidden.
+    if not _click_explore_mode(cdp, "gantt"):
+        failures.append("Extended[gantt]: could not find Gantt mode toggle button")
+    else:
+        gs = wait_for_js(
+            cdp,
+            "(() => { const h = document.querySelector('.gantt-host'), s = document.querySelector('.gantt-scroll'),"
+            " c = document.querySelector('.gantt-chart'); if (!h || !s || !c || !c.children.length) return null;"
+            " const cs = getComputedStyle(s), r = h.getBoundingClientRect();"
+            " return { w: r.width, h: r.height, o: cs.overflow, ox: cs.overflowX, oy: cs.overflowY }; })()",
+        )
+        if not gs:
+            failures.append("Extended[gantt]: timeline container (.gantt-host/.gantt-scroll/.gantt-chart) did not render")
+        elif gs["w"] <= 0 or gs["h"] <= 0:
+            failures.append(f"Extended[gantt]: timeline host has zero bounds ({gs['w']}x{gs['h']})")
+        elif "hidden" in (gs["o"], gs["ox"], gs["oy"]):
+            failures.append(f"Extended[gantt]: .gantt-scroll overflow broken ({gs})")
+
+    # (c) Search view: type query into #q and press Enter.
+    if not cdp.eval(
+        "(() => { const inp = document.querySelector('#q'); if (!inp) return false; inp.focus(); inp.value = 'Q4';"
+        " inp.dispatchEvent(new Event('input', { bubbles: true }));"
+        " inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); return true; })()"
+    ):
+        failures.append("Extended[search]: topbar search input #q not found")
+    else:
+        if not wait_for_js(
+            cdp,
+            "(() => { const m = document.querySelector('#main'); if (!m || m.dataset.tab !== 'search') return null;"
+            " const g = m.querySelector('.search-page .search-grid'); return g ? true : null; })()",
+        ):
+            failures.append("Extended[search]: search results area (.search-page/.search-grid) did not render")
+        cdp.eval("(() => { const q = document.querySelector('#q'); if (q) q.value = ''; })()")
+
+    # (d) Today Filter popover: click .fp-trigger, check viewport bounds, dismiss.
+    switch_tab(cdp, "today")
+    if not wait_for_js(cdp, "(() => { const t = document.querySelector('.fp-trigger'); if (!t) return false; t.click(); return true; })()"):
+        failures.append("Extended[filter]: .fp-trigger not found on Today view")
+    else:
+        ok, detail = _in_viewport(cdp.eval(_rect_snapshot_js(".fp-popover", check_visible=True)), tol=2.0)
+        if not ok:
+            failures.append(f"Extended[filter]: .fp-popover not visible or out of viewport ({detail})")
+        cdp.eval("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));")
+        cdp.drain(0.15)
+        if cdp.eval("Boolean(document.querySelector('.fp-popover'))"):
+            failures.append("Extended[filter]: .fp-popover did not dismiss on Escape")
+
+    # (e) Today .unit-menu: open via contextmenu, expand Push to ARK, verify bounds after ResizeObserver.
+    if not wait_for_js(
+        cdp,
+        "(() => { const c = document.querySelector('.unit-card'); if (!c) return false; c.scrollIntoView({ block: 'center' });"
+        " const r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true,"
+        " cancelable: true, button: 2, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));"
+        " return Boolean(document.querySelector('.unit-menu')); })()",
+    ):
+        failures.append("Extended[unit-menu]: could not open .unit-menu from .unit-card contextmenu")
+    else:
+        cdp.eval(
+            "(() => { const m = document.querySelector('.unit-menu'); if (!m) return false;"
+            " const b = [...m.querySelectorAll('button[role=\"menuitem\"]')].find((x) => (x.textContent || '').includes('Push to ARK'));"
+            " if (b) { b.click(); return true; } return false; })()"
+        )
+        ok, detail = _in_viewport(cdp.eval(_rect_snapshot_js(".unit-menu")), tol=2.0)
+        if not ok:
+            failures.append(f"Extended[unit-menu]: .unit-menu out of viewport after expand ({detail})")
+        cdp.eval(
+            "(() => { const a = document.activeElement;"
+            " if (a && a.matches('.ark-note-input')) a.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));"
+            " const m = document.querySelector('.unit-menu');"
+            " if (m) m.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); })()"
+        )
+        cdp.drain(0.15)
+        if cdp.eval("Boolean(document.querySelector('.unit-menu'))"):
+            failures.append("Extended[unit-menu]: .unit-menu did not close on Escape")
+
+    return failures
+
+
+def collect_failures(events: list[dict], extra_failures: list[str] | None = None) -> list[str]:
+    failures: list[str] = list(extra_failures or [])
     for ev in events:
         method = ev.get("method", "")
         params = ev.get("params", {})
@@ -413,6 +581,48 @@ def collect_failures(events: list[dict]) -> list[str]:
     return failures
 
 
+def discover_cdp_ws(chrome: subprocess.Popen[bytes], profile_dir: Path, default_port: int, chrome_err: Path, server_log: Path, chrome_bin: str) -> str:
+    active_port = default_port
+    port_file = profile_dir / "DevToolsActivePort"
+    new_tab_tried = False
+    for attempt in range(200):
+        exit_code = chrome.poll()
+        if exit_code is not None:
+            raise RuntimeError(
+                f"Chromium exited early (code={exit_code}, bin={chrome_bin})\n"
+                f"--- chrome-stderr.log tail ---\n{read_tail(chrome_err)}\n"
+                f"--- server.log tail ---\n{read_tail(server_log)}"
+            )
+        if port_file.is_file():
+            try:
+                first_line = port_file.read_text(encoding="utf-8", errors="replace").splitlines()[0].strip()
+                if first_line.isdigit():
+                    active_port = int(first_line)
+            except (IndexError, OSError):
+                pass
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{active_port}/json", timeout=0.5) as resp:
+                targets = json.loads(resp.read())
+            for tgt in targets:
+                if tgt.get("type") == "page" and tgt.get("webSocketDebuggerUrl"):
+                    return str(tgt["webSocketDebuggerUrl"])
+            if not targets and not new_tab_tried and attempt >= 10:
+                new_tab_tried = True
+                req = urllib.request.Request(f"http://127.0.0.1:{active_port}/json/new?about:blank", method="PUT")
+                with urllib.request.urlopen(req, timeout=0.5) as resp:
+                    tgt = json.loads(resp.read())
+                if tgt.get("webSocketDebuggerUrl"):
+                    return str(tgt["webSocketDebuggerUrl"])
+        except Exception:
+            pass
+        time.sleep(0.1)
+    raise RuntimeError(
+        f"Chromium CDP endpoint did not start within 20s (bin={chrome_bin}, port={active_port})\n"
+        f"--- chrome-stderr.log tail ---\n{read_tail(chrome_err)}\n"
+        f"--- server.log tail ---\n{read_tail(server_log)}"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="InfoHub headless Chromium CDP smoke gate.")
     parser.add_argument("--binary", default="bin/infohub", help="Path to built Go infohub binary.")
@@ -421,6 +631,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--viewports", default="desktop", help="Comma-separated viewports (desktop,mobile).")
     parser.add_argument("--themes", default="light,dark", help="Comma-separated themes (light,dark).")
     parser.add_argument("--tabs", default=",".join(DEFAULT_TABS), help="Comma-separated tabs to visit.")
+    parser.add_argument("--no-extended", action="store_true", help="Skip extended interactive UI checks.")
     args = parser.parse_args(argv)
 
     binary = Path(args.binary)
@@ -447,6 +658,7 @@ def main(argv: list[str] | None = None) -> int:
         db_path = tmp_path / "data" / "hub.db"
         cfg_path = tmp_path / "hub.local.yaml"
         log_path = tmp_path / "server.log"
+        chrome_err_path = tmp_path / "chrome-stderr.log"
         profile_dir = tmp_path / "chrome"
         profile_dir.mkdir(parents=True, exist_ok=True)
         port = free_port()
@@ -455,37 +667,32 @@ def main(argv: list[str] | None = None) -> int:
         write_config(cfg_path, db_path, port)
 
         srv = start_server(str(binary.resolve()), cfg_path, port, log_path)
-        chrome = subprocess.Popen(
-            [
-                chrome_bin,
-                "--headless=new",
-                "--no-sandbox",
-                "--disable-gpu",
-                "--enable-unsafe-swiftshader",
-                f"--remote-debugging-port={cdp_port}",
-                f"--user-data-dir={profile_dir}",
-                "about:blank",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        headless_flag = "--headless" if "headless" in Path(chrome_bin).name.lower() else "--headless=new"
+        chrome_cmd = [
+            chrome_bin,
+            headless_flag,
+            "--no-sandbox",
+            "--disable-dev-shm-usage",
+            "--disable-gpu",
+            "--enable-unsafe-swiftshader",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--remote-allow-origins=*",
+            "--disable-background-networking",
+            "--disable-component-update",
+            "--disable-sync",
+            "--metrics-recording-only",
+            "--disable-crash-reporter",
+            f"--remote-debugging-port={cdp_port}",
+            f"--user-data-dir={profile_dir}",
+            "about:blank",
+        ]
+        with chrome_err_path.open("w", encoding="utf-8", errors="replace") as err_fh:
+            chrome = subprocess.Popen(chrome_cmd, stdout=subprocess.DEVNULL, stderr=err_fh)
         cdp = None
         captured = 0
         try:
-            ws_url = None
-            for _ in range(60):
-                try:
-                    targets = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json", timeout=0.5).read())
-                    for tgt in targets:
-                        if tgt.get("type") == "page":
-                            ws_url = tgt["webSocketDebuggerUrl"]
-                            break
-                    if ws_url:
-                        break
-                except Exception:
-                    time.sleep(0.1)
-            if not ws_url:
-                raise RuntimeError("Chromium CDP endpoint did not start")
+            ws_url = discover_cdp_ws(chrome, profile_dir, cdp_port, chrome_err_path, log_path, chrome_bin)
 
             cdp = CDP(ws_url)
             cdp.send("Runtime.enable")
@@ -506,7 +713,14 @@ def main(argv: list[str] | None = None) -> int:
                             cdp.screenshot(shot_dir / f"{vp}-{theme}-{tab}.png")
                             captured += 1
 
-            failures = collect_failures(cdp.events)
+            extended_failures: list[str] = []
+            if not args.no_extended:
+                cdp.send("Emulation.setDeviceMetricsOverride", VIEWPORTS["desktop"])
+                cdp.drain(0.2)
+                switch_theme(cdp, "light")
+                extended_failures = run_extended_checks(cdp)
+
+            failures = collect_failures(cdp.events, extended_failures)
             if failures:
                 print("FAIL: Browser smoke gate detected errors:", file=sys.stderr)
                 for item in failures[:20]:
@@ -514,7 +728,8 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
 
             shot_msg = f", captured {captured} screenshot(s) in {shot_dir}" if shot_dir else ""
-            print(f"OK: Headless Chromium smoke passed ({len(vps)} vp x {len(themes)} theme x {len(tabs)} tab{shot_msg}).")
+            ext_msg = "" if args.no_extended else ", extended=ok"
+            print(f"OK: Headless Chromium smoke passed ({len(vps)} vp x {len(themes)} theme x {len(tabs)} tab{ext_msg}{shot_msg}).")
             return 0
         finally:
             if cdp:

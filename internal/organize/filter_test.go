@@ -4,6 +4,8 @@ package organize_test
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -110,6 +112,127 @@ func TestBuildUnitFilterStatusCSVAndStatuses(t *testing.T) {
 	}
 	if len(items) != 2 {
 		t.Fatalf("blank Statuses returned %d items, want 2 (excluding dropped)", len(items))
+	}
+}
+
+func TestBuildUnitFilterSharedContract(t *testing.T) {
+	type expectedFilterSpec struct {
+		Tags        []string `json:"tags"`
+		Kinds       []string `json:"kinds"`
+		Status      string   `json:"status"`
+		Statuses    []string `json:"statuses"`
+		Q           string   `json:"q"`
+		Days        *float64 `json:"days"`
+		DueDays     *float64 `json:"dueDays"`
+		Since       *int64   `json:"since"`
+		Until       *int64   `json:"until"`
+		DueBefore   *int64   `json:"dueBefore"`
+		DueAfter    *int64   `json:"dueAfter"`
+		Roots       bool     `json:"roots"`
+		Mine        *bool    `json:"mine"`
+		Unscheduled bool     `json:"unscheduled"`
+		Order       string   `json:"order"`
+		Limit       int      `json:"limit"`
+		Offset      int      `json:"offset"`
+	}
+	type contractCase struct {
+		Name           string             `json:"name"`
+		ExpectedQuery  map[string]string  `json:"expectedQuery"`
+		ExpectedFilter expectedFilterSpec `json:"expectedFilter"`
+	}
+	type contractFixture struct {
+		FixedNow int64          `json:"fixedNow"`
+		Cases    []contractCase `json:"cases"`
+	}
+
+	fixturePath := filepath.Join("..", "..", "tests", "contracts", "unit_query_cases.json")
+	raw, err := os.ReadFile(fixturePath)
+	if err != nil {
+		t.Fatalf("read %s: %v", fixturePath, err)
+	}
+	var fixture contractFixture
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatalf("unmarshal %s: %v", fixturePath, err)
+	}
+	if len(fixture.Cases) < 6 {
+		t.Fatalf("expected >=6 contract cases, got %d", len(fixture.Cases))
+	}
+
+	equalFloatPtr := func(got, want *float64) bool {
+		if got == nil || want == nil {
+			return got == want
+		}
+		return *got == *want
+	}
+	equalInt64Ptr := func(got, want *int64) bool {
+		if got == nil || want == nil {
+			return got == want
+		}
+		return *got == *want
+	}
+	equalBoolPtr := func(got, want *bool) bool {
+		if got == nil || want == nil {
+			return got == want
+		}
+		return *got == *want
+	}
+
+	for _, tc := range fixture.Cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			got := organize.BuildUnitFilter(tc.ExpectedQuery, fixture.FixedNow)
+			want := tc.ExpectedFilter
+			if !slices.Equal(got.Tags, want.Tags) {
+				t.Errorf("Tags = %v, want %v", got.Tags, want.Tags)
+			}
+			if !slices.Equal(got.Kinds, want.Kinds) {
+				t.Errorf("Kinds = %v, want %v", got.Kinds, want.Kinds)
+			}
+			if got.Status != want.Status {
+				t.Errorf("Status = %q, want %q", got.Status, want.Status)
+			}
+			if !slices.Equal(got.Statuses, want.Statuses) {
+				t.Errorf("Statuses = %v, want %v", got.Statuses, want.Statuses)
+			}
+			if got.Q != want.Q {
+				t.Errorf("Q = %q, want %q", got.Q, want.Q)
+			}
+			if !equalFloatPtr(got.Days, want.Days) {
+				t.Errorf("Days = %v, want %v", got.Days, want.Days)
+			}
+			if !equalFloatPtr(got.DueDays, want.DueDays) {
+				t.Errorf("DueDays = %v, want %v", got.DueDays, want.DueDays)
+			}
+			if !equalInt64Ptr(got.Since, want.Since) {
+				t.Errorf("Since = %v, want %v", got.Since, want.Since)
+			}
+			if !equalInt64Ptr(got.Until, want.Until) {
+				t.Errorf("Until = %v, want %v", got.Until, want.Until)
+			}
+			if !equalInt64Ptr(got.DueBefore, want.DueBefore) {
+				t.Errorf("DueBefore = %v, want %v", got.DueBefore, want.DueBefore)
+			}
+			if !equalInt64Ptr(got.DueAfter, want.DueAfter) {
+				t.Errorf("DueAfter = %v, want %v", got.DueAfter, want.DueAfter)
+			}
+			if got.Roots != want.Roots {
+				t.Errorf("Roots = %v, want %v", got.Roots, want.Roots)
+			}
+			if !equalBoolPtr(got.Mine, want.Mine) {
+				t.Errorf("Mine = %v, want %v", got.Mine, want.Mine)
+			}
+			if got.Unscheduled != want.Unscheduled {
+				t.Errorf("Unscheduled = %v, want %v", got.Unscheduled, want.Unscheduled)
+			}
+			if got.Order != want.Order {
+				t.Errorf("Order = %q, want %q", got.Order, want.Order)
+			}
+			if got.Limit != want.Limit {
+				t.Errorf("Limit = %d, want %d", got.Limit, want.Limit)
+			}
+			if got.Offset != want.Offset {
+				t.Errorf("Offset = %d, want %d", got.Offset, want.Offset)
+			}
+		})
 	}
 }
 

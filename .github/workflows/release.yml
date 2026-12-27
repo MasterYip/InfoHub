@@ -42,7 +42,7 @@ jobs:
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -o dist/InfoHub-go-windows-amd64.exe ./cmd/infohub
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o dist/infohub-linux-amd64 ./cmd/infohub
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags="-s -w" -o dist/infohub-darwin-arm64 ./cmd/infohub
-          (cd dist && sha256sum * > SHA256SUMS.txt)
+          (cd dist && sha256sum ./* > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

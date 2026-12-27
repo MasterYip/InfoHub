@@ -176,8 +176,14 @@ def discover_chromium() -> str | None:
         os.path.expanduser("~/.cache/ms-playwright/chromium-*/chrome-linux/chrome"),
         os.path.expanduser("~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome"),
         os.path.expanduser("~/.cache/ms-playwright/chromium_headless_shell-*/chrome-linux/headless_shell"),
+        os.path.expanduser("~/.cache/google-chrome-for-testing*/*/chrome"),
+        os.path.expanduser("~/.cache/google-chrome-for-testing*/*/chrome-headless-shell"),
+        os.path.expanduser("~/.cache/google-chrome-for-testing*/**/chrome"),
+        os.path.expanduser("~/.local/share/chrome*/**/chrome*"),
     ):
-        for candidate in sorted(glob.glob(pattern), reverse=True):
+        for candidate in sorted(glob.glob(pattern, recursive=True), reverse=True):
+            if os.path.basename(candidate) in ("chrome_crashpad_handler", "chrome-sandbox"):
+                continue
             if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
                 return candidate
     return None
@@ -473,6 +479,20 @@ def step_browser_smoke(r: Runner, bin_path: Path | None, *, strict_tools: bool) 
         "browser-boot-smoke",
         [sys.executable, "-B", str(smoke.relative_to(ROOT)), "--binary", str(bin_path), "--require-browser"],
         extra_env={"INFOHUB_SMOKE_CHROME": chrome},
+    )
+
+
+def step_public_export_scan(r: Runner) -> None:
+    pub = ROOT / "scripts/publish_public.py"
+    if not pub.is_file():
+        r.run_step(
+            "public-export-scan",
+            lambda: ("SKIP", "publish_public.py not present (public checkout)", "publish_public.py --scan-only"),
+        )
+        return
+    r.run_cmd_step(
+        "public-export-scan",
+        [sys.executable, "-B", str(pub.relative_to(ROOT)), "--scan-only"],
     )
 
 

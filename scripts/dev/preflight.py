@@ -61,8 +61,9 @@ GATES_SPEC = [
         "summary": "Diff-aware pre-push check across affected domains (G0 ⊂ G1)",
         "checks": [
             "global invariants: secret/size on changed, conflict markers, SPDX headers, arch_ratchet",
-            "go domain: gofmt, go vet, internal/archtest, affected go test -short -race",
-            "web domain: node --test tests/js/*.test.mjs",
+            "standalone publish_public.py --scan-only export safety scan (when present)",
+            "go domain: gofmt, go vet, internal/archtest, affected go test -short -race (includes dist freshness & query contract tests when touched)",
+            "web domain: node --test tests/js/*.test.mjs (includes I18N_ZH duplicate-key guard & buildUnitQuery contract test)",
             "desktop domain: cargo check (when desktop/ changed and GTK/webkit2gtk available)",
             "python domain: py_compile check on scripts/*.py",
         ],
@@ -73,9 +74,10 @@ GATES_SPEC = [
         "target_time": "~30-60s",
         "summary": "Full pre-deploy core build & test gate (G1 ⊂ G2)",
         "checks": [
-            "all G1 invariants + full gofmt + go vet + internal/archtest",
-            "core Go -race tests + TestPerfRatchet check",
-            "all tests/js/*.test.mjs + scripts Python py_compile",
+            "all G1 invariants + standalone publish_public.py --scan-only (when present)",
+            "full gofmt + go vet + internal/archtest + core Go -race tests (incl. internal/webui/webui_test.go dist freshness & BuildUnitFilter contract test)",
+            "TestPerfRatchet check",
+            "all tests/js/*.test.mjs (incl. tests/js/i18n.test.mjs duplicate-key guard & tests/contracts/unit_query_cases.json) + scripts Python py_compile",
             "go generate ./internal/webui + go build ./cmd/infohub",
             "cargo check (when desktop/src-tauri and webkit2gtk available)",
         ],
@@ -86,11 +88,11 @@ GATES_SPEC = [
         "target_time": "~2-5m",
         "summary": "Full PR pre-flight verification suite (G2 ⊂ G3)",
         "checks": [
-            "everything in G2 + full go test -race ./...",
-            "smoke_browser_boot.py headless Chromium check (warns if absent unless --strict-tools)",
+            "everything in G2 + full go test -race ./... (incl. dist freshness & query contract tests)",
+            "extended smoke_browser_boot.py headless Chromium check: Graph/Gantt/Search/Filter/unit-menu (warns if absent unless --strict-tools)",
             "cargo clippy & cargo test --lib (when GTK/webkit2gtk available)",
-            "static linters: golangci-lint, biome, ruff, gitleaks, shellcheck, actionlint",
-            "publish_public.py --dry-run (when INFOHUB_PUBLIC_REPO is configured)",
+            "static linters: golangci-lint, biome (incl. noUndeclaredVariables), ruff, gitleaks, shellcheck, actionlint",
+            "standalone publish_public.py --scan-only (when present) + --dry-run (when INFOHUB_PUBLIC_REPO is configured)",
         ],
     },
     {
@@ -99,7 +101,7 @@ GATES_SPEC = [
         "target_time": "~3-8m",
         "summary": "Offline release gate with strict tool enforcement (G3 ⊂ G4)",
         "checks": [
-            "everything in G3",
+            "everything in G3 (incl. biome noUndeclaredVariables, extended Chromium smoke, export safety scan)",
             "GOOS=windows GOARCH=amd64 CGO_ENABLED=0 zero-CGo cross-compile check",
             "--strict-tools enabled by default (override with --allow-missing-tools)",
         ],
@@ -242,6 +244,7 @@ def run_push(r: Runner, base_arg: str | None) -> set[str]:
     domains = _classify_domains(changed)
     r.log(f"Diff-aware --push (base={base or 'HEAD'}, changed={len(changed)}, domains={sorted(domains) or ['core']})")
     _run_global_invariants(r, changed or _tracked_owned_files())
+    steps.step_public_export_scan(r)
 
     if "go" in domains:
         steps.step_gofmt(r)
@@ -267,6 +270,7 @@ def run_push(r: Runner, base_arg: str | None) -> set[str]:
 def run_deploy(r: Runner) -> set[str]:
     domains = {"go", "web", "desktop", "python"}
     _run_global_invariants(r, _tracked_owned_files())
+    steps.step_public_export_scan(r)
     steps.step_gofmt(r)
     if steps.step_go_vet_and_arch(r):
         pkgs = [p for p in steps.go_packages_with_files("internal") if p != "./internal/archtest"]
@@ -309,6 +313,7 @@ def run_pr_or_release(
             steps.step_windows_cross_compile(r, tmp_dir, strict_tools=effective_strict)
 
     steps.step_cargo(r, run_clippy=True, run_tests=True, strict_tools=effective_strict)
+    steps.step_public_export_scan(r)
     steps.step_public_export_dry_run(r)
     steps.step_static_linters(r, _detect_push_base(None), strict_tools=effective_strict)
     return domains

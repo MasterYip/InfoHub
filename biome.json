@@ -32,6 +32,7 @@
         "noConstAssign": "error",
         "noGlobalObjectCalls": "error",
         "noInvalidConstructorSuper": "error",
+        "noUndeclaredVariables": "error",
         "noUnreachable": "error",
         "noUnsafeFinally": "error",
         "noUnusedImports": "warn",

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Raymon Yip (MasterYip). SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, it } from "node:test";
 
 const store = new Map();
@@ -103,6 +104,20 @@ describe("state & D-0887 panel filters", () => {
     st.resetExploreFilters();
     const qs2 = new URLSearchParams(st.exploreQuery());
     assert.equal(qs2.get("kind"), "");
+  });
+
+  it("matches shared buildUnitQuery <-> BuildUnitFilter contract fixture", () => {
+    const fixture = JSON.parse(
+      readFileSync(new URL("../contracts/unit_query_cases.json", import.meta.url), "utf8"),
+    );
+    assert.ok(Array.isArray(fixture.cases) && fixture.cases.length >= 6);
+    for (const tc of fixture.cases) {
+      st.state.scope = "";
+      st.state.serverScope = tc.serverScope || "mine";
+      const params = st.buildUnitQuery(tc.panelCfg, tc.extra);
+      const got = Object.fromEntries(params.entries());
+      assert.deepEqual(got, tc.expectedQuery, `contract case failed: ${tc.name}`);
+    }
   });
 
   it("round-trips graphControl slider mapping and persists column widths", () => {
