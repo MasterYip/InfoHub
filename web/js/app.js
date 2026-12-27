@@ -275,8 +275,8 @@ function bindDesktopShell() {
 
   const isDragTarget = (target) => {
     if (!target || typeof target.matches !== "function") return false;
-    if (target.closest?.("#app-brand,button,input,select,textarea,a,.window-controls,#scopeToggle,#searchWrap,#navIcons,#langSwitch,.logout-form")) return false;
-    return target.matches("#topbar,#tabs,.top-spacer,#status,.hdr-sep");
+    if (target.closest?.("button,input,select,textarea,a,.window-controls,#scopeToggle,#searchWrap,#navIcons,#langSwitch,.logout-form")) return false;
+    return !!target.closest?.("#app-brand") || target.matches("#topbar,#tabs,.top-spacer,#status,.hdr-sep");
   };
 
   document.querySelector(".window-controls")?.addEventListener("click", (e) => {
@@ -285,17 +285,50 @@ function bindDesktopShell() {
   });
 
   const topbar = $("topbar");
+  let pendingBrandDrag = null;
+  let suppressBrandClick = false;
   topbar?.addEventListener("mousedown", (e) => {
     if (e.button !== 0 || !document.documentElement.hasAttribute("data-desktop")) return;
     if (!isDragTarget(e.target)) return;
     if (e.detail === 2) {
       e.preventDefault();
+      pendingBrandDrag = null;
       desktopWindowAction("maximize");
+      return;
+    }
+    if (e.target.closest?.("#app-brand")) {
+      // Allow clicking #app-brand to go Home; start native drag only after moving >3px.
+      pendingBrandDrag = { x: e.clientX, y: e.clientY };
       return;
     }
     e.preventDefault();
     desktopWindowAction("drag");
   });
+  addEventListener("mousemove", (e) => {
+    if (!pendingBrandDrag) return;
+    if ((e.buttons & 1) === 0) {
+      pendingBrandDrag = null;
+      return;
+    }
+    if (Math.hypot(e.clientX - pendingBrandDrag.x, e.clientY - pendingBrandDrag.y) > 3) {
+      pendingBrandDrag = null;
+      suppressBrandClick = true;
+      desktopWindowAction("drag");
+    }
+  });
+  addEventListener("mouseup", () => {
+    pendingBrandDrag = null;
+    if (suppressBrandClick) {
+      setTimeout(() => { suppressBrandClick = false; }, 0);
+    }
+  });
+  $("app-brand")?.addEventListener("click", (e) => {
+    if (suppressBrandClick) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      suppressBrandClick = false;
+    }
+  }, true);
 
   if (tauriInvoke()) {
     document.documentElement.setAttribute("data-desktop", "true");

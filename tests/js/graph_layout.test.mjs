@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Raymon Yip (MasterYip).
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { describe, it } from "node:test";
 
 const { GRAPH_DEF, GRAPH_RANGE, graphControl } = await import("../../web/js/state.js");
@@ -190,5 +192,41 @@ describe("graphLabelLayout", () => {
     }
     const ctxLabel = all.find((l) => l.node.id === 4);
     if (ctxLabel) assert.ok(ctxLabel.lines.join(" ").includes("(context)"));
+  });
+});
+
+describe("F-0349 parity regressions (graph pin, gantt tokens, desktop brand drag)", () => {
+  const root = path.resolve(import.meta.dirname, "../..");
+
+  it("P1-1: graph drag never writes permanent pinned=true and node moves after release", () => {
+    const graphSrc = fs.readFileSync(path.join(root, "web/js/views/graph.js"), "utf8");
+    assert.ok(!graphSrc.includes(".pinned = true"), "graph.js must not permanently pin dragged nodes");
+
+    const dragged = makeNode(1, 100, 100);
+    const other = makeNode(2, 200, 100);
+    // While dragging, passing `dragged` as the frame pin locks it.
+    graphPhysicsStep([dragged, other], [], GRAPH_DEF, 800, 600, 1, dragged);
+    assert.equal(dragged.p.x, 100);
+    assert.equal(dragged.p.y, 100);
+    // After mouseup (pinned=null), physics resumes moving the released node.
+    for (let i = 0; i < 5; i++) {
+      graphPhysicsStep([dragged, other], [], GRAPH_DEF, 800, 600, 1, null);
+    }
+    assert.ok(dragged.p.x !== 100 || dragged.p.y !== 100, "released node should resume moving under physics");
+  });
+
+  it("P1-2: Gantt chart and sticky row label use original --input-bg and color-mix grid tokens", () => {
+    const css = fs.readFileSync(path.join(root, "web/css/views.css"), "utf8");
+    assert.match(css, /\.gantt-chart\s*\{[^}]*background:\s*var\(--input-bg\)/);
+    assert.match(css, /\.gantt-row-label\s*\{[^}]*background:\s*var\(--input-bg\)/);
+    assert.match(css, /\.gantt-line\s*\{[^}]*color-mix\(in srgb,\s*var\(--line\) 65%,\s*transparent\)/);
+    assert.match(css, /\.gantt-track\s*\{[^}]*color-mix\(in srgb,\s*var\(--line\) 65%,\s*transparent\)/);
+  });
+
+  it("P2-1: app.js keeps #app-brand draggable/maximizable with 3px threshold to preserve click", () => {
+    const appSrc = fs.readFileSync(path.join(root, "web/js/app.js"), "utf8");
+    assert.match(appSrc, /target\.closest\?\.\("#app-brand"\)/);
+    assert.match(appSrc, /pendingBrandDrag/);
+    assert.ok(!appSrc.includes('closest?.("#app-brand,button'), "#app-brand must not be excluded from drag targets");
   });
 });

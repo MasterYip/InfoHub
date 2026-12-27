@@ -538,7 +538,6 @@ export async function renderGraph(container, ctx, opts = {}) {
       drag.node.p.y = w.y + drag.dy;
       drag.node.p.vx = 0;
       drag.node.p.vy = 0;
-      drag.node.p.pinned = true;
       alpha = Math.max(alpha, 0.3);
       panned = true;
     } else if (pan) {

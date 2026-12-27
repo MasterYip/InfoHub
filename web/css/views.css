@@ -82,8 +82,8 @@
 /* ---------------------------------------------------------------- Gantt */
 .gantt-host { display: flex; flex-direction: column; overflow: hidden; padding: 12px 14px 16px; min-height: 360px; }
 .gantt-scroll { min-width: 0; min-height: 0; overflow: auto; position: relative; flex: 1 1 auto; }
-.gantt-chart { width: max-content; min-width: 720px; border: 1px solid var(--line); border-radius: var(--radius-md); overflow: hidden; background: var(--bg2); }
-.gantt-axis, .gantt-line { display: grid; grid-template-columns: 220px minmax(500px, 1fr); min-height: 30px; }
+.gantt-chart { width: max-content; min-width: 720px; border: 1px solid var(--line); border-radius: var(--radius-md); overflow: hidden; background: var(--input-bg); }
+.gantt-axis, .gantt-line { display: grid; grid-template-columns: 220px minmax(500px, 1fr); min-height: 28px; }
 .gantt-axis { border-bottom: 1px solid var(--line); background: var(--lane); position: sticky; top: 0; z-index: 2; }
 .gantt-axis-label {
   position: sticky;
@@ -99,10 +99,10 @@
 }
 .gantt-scale { position: relative; height: 52px; }
 .gantt-scale-row { position: absolute; left: 0; right: 0; height: 26px; }
-.gantt-scale-row.date { top: 0; border-bottom: 1px solid var(--line-soft); }
+.gantt-scale-row.date { top: 0; border-bottom: 1px solid var(--line); }
 .gantt-scale-row.hour { top: 26px; }
-.gantt-tick { position: absolute; top: 0; height: 100%; border-left: 1px solid var(--line-soft); color: var(--mute); font-size: var(--fs-2xs); padding: 6px 5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.gantt-line { min-height: 34px; border-bottom: 1px solid var(--line-soft); }
+.gantt-tick { position: absolute; top: 0; height: 100%; border-left: 1px solid var(--line); color: var(--mute); font-size: var(--fs-2xs); padding: 6px 5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.gantt-line { min-height: 34px; border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent); }
 .gantt-line:last-child { border-bottom: 0; }
 .gantt-row-label {
   position: sticky;
@@ -113,10 +113,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   border-right: 1px solid var(--line);
-  background: var(--lane);
+  background: var(--input-bg);
   font-size: var(--fs-sm);
 }
-.gantt-track { position: relative; min-height: 34px; background-image: linear-gradient(to right, var(--line-soft) 1px, transparent 1px); background-size: 20% 100%; }
+.gantt-track { position: relative; min-height: 34px; background-image: linear-gradient(to right, color-mix(in srgb, var(--line) 65%, transparent) 1px, transparent 1px); background-size: 20% 100%; }
 .gantt-bar {
   position: absolute;
   top: 6px;
