@@ -111,6 +111,22 @@ export const PANEL_DEFAULTS = Object.freeze({
     sort: "activity",
     pageSize: 400,
   },
+  "search:results": {
+    schema: 1,
+    kinds: [...ALL_KINDS],
+    statuses: ["open", "done"],
+    scopeMode: "inherit",
+    activityDays: 0,
+    activitySince: "",
+    activityUntil: "",
+    dueDays: 0,
+    dueSince: "",
+    dueUntil: "",
+    includeOverdue: true,
+    includeUndated: true,
+    sort: "activity",
+    pageSize: 60,
+  },
   "groups:cards": {
     schema: 1,
     kinds: [...ALL_KINDS],
@@ -520,14 +536,17 @@ export function buildUnitQuery(panelCfg, extra = {}) {
     if (cfg.kinds.length === 0) params.set("kind", "__none__");
     else if (cfg.kinds.length < ALL_KINDS.length) params.set("kind", cfg.kinds.join(","));
   }
-  if (Array.isArray(cfg.statuses) && cfg.statuses.length) {
-    params.set("status", cfg.statuses.join(","));
+  if (Array.isArray(cfg.statuses) && cfg.statuses.length === 1) {
+    params.set("status", cfg.statuses[0]);
+  } else if (Array.isArray(cfg.statuses) && cfg.statuses.length > 1) {
+    params.set("statuses", cfg.statuses.join(","));
   }
   params.set("mine", effectiveScope(cfg) === "mine" ? "1" : "0");
-  if (cfg.activityDays > 0) params.set("days", String(cfg.activityDays));
+  const hasDueDays = cfg.dueDays > 0;
+  if (cfg.activityDays > 0 && !hasDueDays) params.set("days", String(cfg.activityDays));
   if (cfg.activitySince) params.set("activity_since", cfg.activitySince);
   if (cfg.activityUntil) params.set("activity_until", cfg.activityUntil);
-  if (cfg.dueDays > 0) params.set("due_days", String(cfg.dueDays));
+  if (hasDueDays) params.set("due_days", String(cfg.dueDays));
   if (cfg.dueSince) params.set("due_since", cfg.dueSince);
   if (cfg.dueUntil) params.set("due_until", cfg.dueUntil);
   params.set("include_overdue", cfg.includeOverdue ? "1" : "0");

@@ -60,6 +60,10 @@ export function setChromeSync(fn) {
   chromeSync = typeof fn === "function" ? fn : null;
 }
 
+function scrollKeyOf(node, tab, idx) {
+  return node.dataset?.scrollKey || node.getAttribute?.("data-scroll-key") || `${tab}:gm:${idx}`;
+}
+
 function captureScroll() {
   const main = $("main");
   const tab = main?.dataset.tab || state.tab;
@@ -67,7 +71,11 @@ function captureScroll() {
   main?.querySelectorAll(".lane").forEach((node, idx) => {
     if (node.scrollTop) lanes[`${tab}:${idx}`] = node.scrollTop;
   });
-  return { tab, lanes, page: globalThis.scrollY || 0 };
+  const groupMessages = {};
+  main?.querySelectorAll(".group-messages").forEach((node, idx) => {
+    if (node.scrollTop) groupMessages[scrollKeyOf(node, tab, idx)] = node.scrollTop;
+  });
+  return { tab, lanes, groupMessages, page: globalThis.scrollY || 0 };
 }
 
 function restoreScroll(snapshot) {
@@ -75,6 +83,13 @@ function restoreScroll(snapshot) {
   if (!snapshot || !main || snapshot.tab !== state.tab) return;
   main.querySelectorAll(".lane").forEach((node, idx) => {
     const top = snapshot.lanes[`${state.tab}:${idx}`];
+    if (top != null) {
+      node.scrollTop = top;
+      if (node.scrollTop !== top) requestAnimationFrame(() => { node.scrollTop = top; });
+    }
+  });
+  main.querySelectorAll(".group-messages").forEach((node, idx) => {
+    const top = snapshot.groupMessages?.[scrollKeyOf(node, state.tab, idx)];
     if (top != null) {
       node.scrollTop = top;
       if (node.scrollTop !== top) requestAnimationFrame(() => { node.scrollTop = top; });
@@ -151,21 +166,20 @@ function placeholderNode(tab, err) {
   );
 }
 
-async function renderSavedView(container, view, ctx) {
-  const params = new URLSearchParams({
-    tags: (view.tags || []).join(","),
-    kind: view.kind || "",
-    status: view.status || "",
-    order: view.order || "activity",
-    limit: "300",
-  });
-  if (view.mine) params.set("mine", "1");
-  const units = await api(`/api/units?${params}`, undefined, { signal: ctx.signal });
-  const list = Array.isArray(units) ? units : (units?.items || []);
-  container.replaceChildren(
-    el("div", { class: "grid g2" }, lane(viewName(view), list.length, list.map((u) => unitCard(u)))),
+function errorNode(tab, err, onRetry) {
+  const savedView = tab.startsWith("view") ? state.views[Number(tab.slice(4))] : null;
+  const title = savedView ? viewName(savedView) : tab;
+  return el(
+    "div",
+    { class: "view-placeholder", role: "alert" },
+    el("h2", {}, _t("Could not load {name}", { name: title })),
+    err ? el("p", { class: "status", style: "margin-top:10px" }, String(err.message || err)) : null,
+    el(
+      "div",
+      { class: "acts", style: "justify-content:center;margin-top:14px" },
+      el("button", { type: "button", class: "btn primary sm", onclick: onRetry }, _t("Retry")),
+    ),
   );
-  enhanceGrids(container, ctx.tab);
 }
 
 export async function renderCurrent(keepScroll = true) {
@@ -194,22 +208,29 @@ export async function renderCurrent(keepScroll = true) {
   }
 
   const ctx = buildContext(tab, savedView, controller.signal);
+  let mod;
   try {
-    if (savedView) {
-      await renderSavedView(main, savedView, ctx);
-    } else {
-      const loader = VIEW_LOADERS[tab] || VIEW_LOADERS.today;
-      const mod = await loader();
-      if (version !== renderVersion) return;
-      if (typeof mod?.render === "function") {
-        await mod.render(main, ctx);
-      } else {
-        main.replaceChildren(placeholderNode(tab));
-      }
-    }
+    const loader = savedView ? VIEW_LOADERS.explore : (VIEW_LOADERS[tab] || VIEW_LOADERS.today);
+    mod = await loader();
   } catch (err) {
     if (err?.name === "AbortError" || version !== renderVersion) return;
     main.replaceChildren(placeholderNode(tab, err));
+    return;
+  }
+
+  if (version !== renderVersion) return;
+  if (typeof mod?.render !== "function") {
+    main.replaceChildren(placeholderNode(tab));
+    return;
+  }
+
+  try {
+    await mod.render(main, ctx);
+  } catch (err) {
+    if (err?.name === "AbortError" || version !== renderVersion) return;
+    main.replaceChildren(errorNode(tab, err, () => renderCurrent(keepScroll)));
+    setStatusText(String(err?.message || err || _t("Could not load {name}", { name: tab })));
+    return;
   }
 
   if (version !== renderVersion) return;
@@ -238,13 +259,20 @@ export function navigate(tab, { query = null, keepScroll = false } = {}) {
 }
 
 export function goTag(tag) {
-  const keepScroll = state.tab === "explore";
+  Object.assign(state.exploreFilters, {
+    query: "",
+    kinds: [],
+    kindsMode: "all",
+    days: 0,
+    status: "",
+    roots: false,
+  });
   state.selectedTags = new Set([tag]);
   saveExploreFilters();
   const qEl = $("q");
   if (qEl) qEl.value = "";
   setTab("explore");
-  return renderCurrent(keepScroll);
+  return renderCurrent(false);
 }
 
 export function showCompleted(kinds = ["todo", "question"]) {

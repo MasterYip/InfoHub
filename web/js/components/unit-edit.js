@@ -9,6 +9,7 @@ import { showToast } from "../toast.js";
 import { closeUnitCards } from "./float-card.js";
 
 let afterSaveHandler = null;
+let opening = false;
 
 export function setEditSaveHandler(fn) {
   afterSaveHandler = typeof fn === "function" ? fn : null;
@@ -21,17 +22,19 @@ function toLocalDateTimeInput(ts) {
 }
 
 export async function editUnit(id, { onSaved } = {}) {
-  if (state.viewerMode) return;
+  if (state.viewerMode || opening) return;
   const existing = document.querySelector(".unit-dialog");
   if (existing) {
     existing.focus();
     return;
   }
-  const health = await api("/api/health");
-  if (health?.unit_edit !== 1) throw new Error(_t("Restart Info Hub to enable detailed editing."));
-  const unit = await api(`/api/unit/${id}?depth=0`);
-  if (!unit || unit.error) throw new Error(unit?.error || _t("Unit not found"));
-  closeUnitCards();
+  opening = true;
+  try {
+    const health = await api("/api/health");
+    if (health?.unit_edit !== 1) throw new Error(_t("Restart Info Hub to enable detailed editing."));
+    const unit = await api(`/api/unit/${id}?depth=0`);
+    if (!unit || unit.error) throw new Error(unit?.error || _t("Unit not found"));
+    closeUnitCards();
 
   const dialog = el("dialog", { class: "unit-dialog", "aria-labelledby": "unit-edit-title" });
   const form = el("form");
@@ -117,19 +120,28 @@ export async function editUnit(id, { onSaved } = {}) {
       if (Object.keys(body).length) {
         await saveUnit(id, body);
         closeUnitCards();
-        showToast(_t("Save"), { tone: "ok", duration: 1500 });
-        await (onSaved || afterSaveHandler)?.();
+        dialog.close();
+        showToast(_t("Saved"), { tone: "ok", duration: 1500 });
+        try {
+          await (onSaved || afterSaveHandler)?.();
+        } catch (refreshErr) {
+          showToast(refreshErr?.message || String(refreshErr), { tone: "error" });
+        }
+      } else {
+        dialog.close();
       }
-      dialog.close();
     } catch (err) {
       errorBox.textContent = err.message;
       saveBtn.disabled = false;
     }
   };
 
-  dialog.onclose = () => dialog.remove();
-  dialog.appendChild(form);
-  document.body.appendChild(dialog);
-  dialog.showModal();
-  inputs.title.focus();
+    dialog.onclose = () => dialog.remove();
+    dialog.appendChild(form);
+    document.body.appendChild(dialog);
+    dialog.showModal();
+    inputs.title.focus();
+  } finally {
+    opening = false;
+  }
 }

@@ -23,53 +23,69 @@ export function tagChips(tags, onTagClick) {
 
 export function createTagEditor(unit, { onTagsChanged, onKindChanged } = {}) {
   const editor = el("div", { class: "tag-editor", hidden: true });
-  const patchUnit = (body) => api(`/api/unit/${unit.id}`, body);
+  const patchUnit = async (body) => {
+    const res = await api(`/api/unit/${unit.id}`, body);
+    if (!res || res.error) throw new Error(res?.error || _t("no response"));
+    return res;
+  };
 
   const setKind = async (kind) => {
-    if (kind === unit.kind) return;
-    await patchUnit({ kind });
-    unit.kind = kind;
-    onKindChanged?.(kind);
+    if (kind === unit.kind) return true;
+    try {
+      await patchUnit({ kind });
+      unit.kind = kind;
+      onKindChanged?.(kind);
+      return true;
+    } catch (err) {
+      showToast(err?.message || String(err), { tone: "error" });
+      paint();
+      return false;
+    }
   };
 
   const addTag = async (raw) => {
     const tag = String(raw || "").trim();
-    if (!tag) return;
+    if (!tag) return false;
     const match = tag.toLowerCase().match(/^(?:type:)?([a-z]+)$/);
     if (match && Object.prototype.hasOwnProperty.call(KIND_COLOR, match[1])) {
-      await setKind(match[1]);
-      return;
+      return await setKind(match[1]);
     }
-    const res = await patchUnit({ add_tags: [tag] });
-    if (res?.error) {
-      showToast(res.error, { tone: "error" });
-      return;
+    try {
+      await patchUnit({ add_tags: [tag] });
+      if (!unit.tags.includes(tag)) unit.tags = [...unit.tags, tag].sort();
+      onTagsChanged?.(unit.tags);
+      paint();
+      return true;
+    } catch (err) {
+      showToast(err?.message || String(err), { tone: "error" });
+      return false;
     }
-    if (!unit.tags.includes(tag)) unit.tags = [...unit.tags, tag].sort();
-    onTagsChanged?.(unit.tags);
-    paint();
   };
 
   const removeTag = async (tag) => {
-    const res = await patchUnit({ remove_tags: [tag] });
-    if (res?.error) {
-      showToast(res.error, { tone: "error" });
-      return;
+    try {
+      await patchUnit({ remove_tags: [tag] });
+      unit.tags = unit.tags.filter((t) => t !== tag);
+      onTagsChanged?.(unit.tags);
+      paint();
+    } catch (err) {
+      showToast(err?.message || String(err), { tone: "error" });
     }
-    unit.tags = unit.tags.filter((t) => t !== tag);
-    onTagsChanged?.(unit.tags);
-    paint();
   };
 
   const setImportance = async (level) => {
     const current = unit.tags.filter((t) => t.startsWith("importance:"));
     const want = `importance:${level}`;
     const off = current.includes(want);
-    await patchUnit({ remove_tags: current, add_tags: off ? [] : [want] });
-    unit.tags = unit.tags.filter((t) => !t.startsWith("importance:"));
-    if (!off) unit.tags = [...unit.tags, want].sort();
-    onTagsChanged?.(unit.tags);
-    paint();
+    try {
+      await patchUnit({ remove_tags: current, add_tags: off ? [] : [want] });
+      unit.tags = unit.tags.filter((t) => !t.startsWith("importance:"));
+      if (!off) unit.tags = [...unit.tags, want].sort();
+      onTagsChanged?.(unit.tags);
+      paint();
+    } catch (err) {
+      showToast(err?.message || String(err), { tone: "error" });
+    }
   };
 
   function paint() {
@@ -89,11 +105,11 @@ export function createTagEditor(unit, { onTagsChanged, onKindChanged } = {}) {
       placeholder: _t("add tag — e.g. project:x, importance:high"),
       list: "tagsuggest",
     });
-    inp.onkeydown = (e) => {
+    inp.onkeydown = async (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
-        addTag(inp.value);
-        inp.value = "";
+        const ok = await addTag(inp.value);
+        if (ok) inp.value = "";
       }
     };
 
@@ -113,7 +129,14 @@ export function createTagEditor(unit, { onTagsChanged, onKindChanged } = {}) {
         "div",
         { class: "tag-editor-row" },
         inp,
-        el("button", { type: "button", class: "b", onclick: () => { addTag(inp.value); inp.value = ""; } }, _t("Add")),
+        el("button", {
+          type: "button",
+          class: "b",
+          onclick: async () => {
+            const ok = await addTag(inp.value);
+            if (ok) inp.value = "";
+          },
+        }, _t("Add")),
       ),
     );
   }

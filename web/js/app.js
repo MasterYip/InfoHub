@@ -70,6 +70,19 @@ function drawScope() {
   );
 }
 
+function positionAppearance(pop, anchor) {
+  if (!pop || !anchor || !anchor.isConnected) return;
+  const rect = anchor.getBoundingClientRect();
+  const pw = pop.offsetWidth || 320;
+  const ph = pop.offsetHeight || 280;
+  const vw = document.documentElement.clientWidth || globalThis.innerWidth || 1024;
+  const vh = document.documentElement.clientHeight || globalThis.innerHeight || 768;
+  const left = Math.max(8, Math.min(rect.right - pw, vw - pw - 8));
+  const below = rect.bottom + 8;
+  pop.style.left = `${left}px`;
+  pop.style.top = `${Math.max(8, Math.min(below, vh - ph - 8))}px`;
+}
+
 function closeAppearance() {
   appearancePop?.remove();
   appearancePop = null;
@@ -113,7 +126,7 @@ function openAppearance(anchor) {
             type: "button",
             class: `preset-btn${curPreset === preset.id ? " on" : ""}`,
             onclick: () => { setPreset(preset.id); paint(); },
-          }, el("strong", {}, preset.label), el("span", {}, preset.desc))),
+          }, el("strong", {}, _t(preset.label)), el("span", {}, _t(preset.desc)))),
         ),
       ),
       el(
@@ -134,10 +147,7 @@ function openAppearance(anchor) {
   };
   paint();
   document.body.appendChild(pop);
-  const rect = anchor.getBoundingClientRect();
-  const pw = pop.offsetWidth || 320;
-  pop.style.left = `${Math.max(8, Math.min(rect.right - pw, (globalThis.innerWidth || 1024) - pw - 8))}px`;
-  pop.style.top = `${Math.min(rect.bottom + 8, (globalThis.innerHeight || 768) - 240)}px`;
+  positionAppearance(pop, anchor);
   appearancePop = pop;
   anchor.setAttribute("aria-expanded", "true");
 }
@@ -409,6 +419,12 @@ function bindEvents() {
       closeAppearance();
     }
   }, true);
+  addEventListener("resize", () => {
+    if (!appearancePop) return;
+    const btn = $("paletteBtn");
+    if (btn?.isConnected) positionAppearance(appearancePop, btn);
+    else closeAppearance();
+  });
 
   $("poll")?.addEventListener("click", async () => {
     const version = ++syncVersion;
@@ -507,9 +523,11 @@ async function boot() {
   }
 
   setInterval(() => {
-    if (!document.hidden && document.activeElement !== $("q") && document.activeElement?.id !== "chat-input") {
-      renderCurrent(true);
+    if (document.hidden || state.tab === "settings") return;
+    if (document.activeElement?.closest?.("input,textarea,select,[contenteditable=true],.tag-editor,.unit-menu,.unit-dialog,.fp-popover,.float-card")) {
+      return;
     }
+    renderCurrent(true);
   }, 120000);
 
   checkDashboardBuild();

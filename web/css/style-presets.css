@@ -81,6 +81,10 @@
 :root[data-style-preset="terminal-mono"] .tab,
 :root[data-style-preset="terminal-mono"] .chip,
 :root[data-style-preset="terminal-mono"] .b,
+:root[data-style-preset="terminal-mono"] .btn,
+:root[data-style-preset="terminal-mono"] .primary-btn,
+:root[data-style-preset="terminal-mono"] .ghost-btn,
+:root[data-style-preset="terminal-mono"] .fp-trigger,
 :root[data-style-preset="terminal-mono"] .lane-head,
 :root[data-style-preset="terminal-mono"] .lane > h2 {
   font-family: var(--font-mono);

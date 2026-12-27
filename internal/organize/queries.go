@@ -21,7 +21,6 @@ func BuildUnitFilter(qs map[string]string, now int64) UnitFilter {
 	f := UnitFilter{
 		Order:       qs["order"],
 		Q:           qs["q"],
-		Status:      qs["status"],
 		Roots:       qs["roots"] == "1",
 		Unscheduled: qs["unscheduled"] == "1",
 		Limit:       400,
@@ -43,11 +42,16 @@ func BuildUnitFilter(qs map[string]string, now int64) UnitFilter {
 			}
 		}
 	}
-	if raw := qs["statuses"]; raw != "" {
-		for _, st := range strings.Split(raw, ",") {
-			if st = strings.TrimSpace(st); st != "" {
-				f.Statuses = append(f.Statuses, st)
-			}
+	if statuses := splitCSVUnique(qs["statuses"]); len(statuses) > 0 {
+		f.Statuses = statuses
+		if len(statuses) == 1 {
+			f.Status = statuses[0]
+		}
+	} else if statusVals := splitCSVUnique(qs["status"]); len(statusVals) > 0 {
+		if len(statusVals) == 1 {
+			f.Status = statusVals[0]
+		} else {
+			f.Statuses = statusVals
 		}
 	}
 	if raw := qs["days"]; raw != "" {
@@ -86,6 +90,23 @@ func BuildUnitFilter(qs map[string]string, now int64) UnitFilter {
 	}
 	resolveFilterWindows(&f, now)
 	return f
+}
+
+func splitCSVUnique(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, part := range strings.Split(raw, ",") {
+		v := strings.TrimSpace(part)
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	return out
 }
 
 func resolveFilterWindows(f *UnitFilter, now int64) {
@@ -206,7 +227,13 @@ func filterSnapshot(snap *Snapshot, f UnitFilter) []*UnitRec {
 		if !slices.Contains(f.Statuses, "all") {
 			statusFilter = make(map[string]bool, len(f.Statuses))
 			for _, st := range f.Statuses {
-				statusFilter[st] = true
+				if st = strings.TrimSpace(st); st != "" {
+					statusFilter[st] = true
+				}
+			}
+			if len(statusFilter) == 0 {
+				statusFilter = nil
+				excludeDropped = true
 			}
 		}
 	case f.Status == "all":

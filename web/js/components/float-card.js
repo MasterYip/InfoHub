@@ -103,13 +103,21 @@ export async function openUnit(id, anchor) {
   closeUnitCards();
   const version = unitCardVersion;
   const targetAnchor = anchor || { x: MOUSE.x, y: MOUSE.y };
-  const full = await api(`/api/unit/${id}`);
+  let full = null;
+  let fetchErr = null;
+  try {
+    full = await api(`/api/unit/${id}`);
+  } catch (err) {
+    fetchErr = err;
+  }
   if (version !== unitCardVersion) return;
   const card = el("div", { class: "float-card", tabindex: "-1" });
   const grip = el("span", { class: "fc-grip", title: _t("Drag to move") }, "⠿");
-  const body = full && !full.error
-    ? (unitRenderer ? unitRenderer(full, { inFloat: true }) : el("div", {}, full.title || String(id)))
-    : el("div", { class: "status", role: "status" }, _t("Unit {id} is not available.", { id }));
+  const body = fetchErr
+    ? el("div", { class: "status", role: "alert" }, _t("Unit {id} is not available.", { id }), fetchErr?.message ? ` (${fetchErr.message})` : "")
+    : (full && !full.error
+      ? (unitRenderer ? unitRenderer(full, { inFloat: true }) : el("div", {}, full.title || String(id)))
+      : el("div", { class: "status", role: "status" }, _t("Unit {id} is not available.", { id })));
   card.append(
     el("div", { class: "fc-bar" }, grip, el("button", { type: "button", class: "b float-close", "aria-label": _t("Close"), onclick: closeUnitCards }, "✕")),
     body,
@@ -129,9 +137,11 @@ export async function openUnit(id, anchor) {
     const onUp = () => {
       removeEventListener("mousemove", onMove);
       removeEventListener("mouseup", onUp);
+      removeEventListener("blur", onUp);
     };
     addEventListener("mousemove", onMove);
     addEventListener("mouseup", onUp);
+    addEventListener("blur", onUp);
   };
 }
 
@@ -187,6 +197,7 @@ export function previewLink(value, label = value) {
     }, "↗"),
   );
   wrap.onmouseenter = () => {
+    if (internal && wrap.closest?.(".float-card")) return;
     if (internal || globalThis.window?.pywebview?.api?.open_preview) {
       clearTimeout(previewTimer);
       previewTimer = setTimeout(() => {

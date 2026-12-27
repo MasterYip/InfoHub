@@ -364,15 +364,28 @@ func ApplyBatch(ctx context.Context, st *store.Store, policy string, chats []Cha
 					return err
 				}
 			}
-			if _, err := q.ExecContext(ctx,
-				"UPDATE channels SET policy=? WHERE source=? AND channel=?",
-				policy, ch.Source, ch.Channel); err != nil {
-				return err
-			}
-			if _, err := q.ExecContext(ctx,
-				"UPDATE messages SET policy=? WHERE source=? AND channel=?",
-				policy, ch.Source, ch.Channel); err != nil {
-				return err
+			if ch.Account != "" {
+				if _, err := q.ExecContext(ctx,
+					"UPDATE channels SET policy=? WHERE source=? AND account=? AND channel=?",
+					policy, ch.Source, ch.Account, ch.Channel); err != nil {
+					return err
+				}
+				if _, err := q.ExecContext(ctx,
+					"UPDATE messages SET policy=? WHERE source=? AND account=? AND channel=?",
+					policy, ch.Source, ch.Account, ch.Channel); err != nil {
+					return err
+				}
+			} else {
+				if _, err := q.ExecContext(ctx,
+					"UPDATE channels SET policy=? WHERE source=? AND channel=?",
+					policy, ch.Source, ch.Channel); err != nil {
+					return err
+				}
+				if _, err := q.ExecContext(ctx,
+					"UPDATE messages SET policy=? WHERE source=? AND channel=?",
+					policy, ch.Source, ch.Channel); err != nil {
+					return err
+				}
 			}
 			updated++
 		}

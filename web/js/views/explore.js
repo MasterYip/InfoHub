@@ -14,8 +14,75 @@ import {
 } from "../state.js";
 
 const TAG_PREVIEW_LIMIT = 40;
+const TAG_CACHE_TTL_MS = 60_000;
+const EXPLORE_LIMIT = 400;
+const ORDER_LABELS = {
+  activity: "Recent activity",
+  oldest: "Oldest activity",
+  due: "Due / date",
+  created: "Newest",
+  messages: "Most messages (all subtopics)",
+  descendants: "Most subtopics (all levels)",
+  children: "Most direct subtopics",
+  title: "Title A–Z",
+};
+const tagCache = new Map();
+let syncListenerBound = false;
 let tagSearchQuery = "";
 const expandedNamespaces = new Set();
+
+export function invalidateTagCache() {
+  tagCache.clear();
+}
+
+function bindSyncInvalidation() {
+  if (syncListenerBound || typeof document === "undefined") return;
+  const pollBtn = document.getElementById("poll");
+  if (!pollBtn?.addEventListener) return;
+  syncListenerBound = true;
+  pollBtn.addEventListener("click", () => tagCache.clear());
+}
+
+async function fetchTagsCached(ctx, days) {
+  bindSyncInvalidation();
+  const key = `${state.viewerMode ? "v" : "live"}:${Number(days || 0)}`;
+  const cached = tagCache.get(key);
+  const nowMs = Date.now();
+  if (cached && cached.api === ctx.api && nowMs - cached.ts < TAG_CACHE_TTL_MS) {
+    return cached.tags;
+  }
+  const tagUrl = `/api/tags${days ? `?days=${days}` : ""}`;
+  const rawTags = await ctx.api(tagUrl, undefined, { signal: ctx.signal });
+  if (!ctx.signal?.aborted && Array.isArray(rawTags)) {
+    tagCache.set(key, { api: ctx.api, ts: Date.now(), tags: rawTags });
+  }
+  return rawTags;
+}
+
+function captureExploreFocus() {
+  const active = typeof document !== "undefined" ? document.activeElement : null;
+  if (!active || (active.id !== "explore-tag-search" && active.id !== "explore-keywords")) return null;
+  return {
+    id: active.id,
+    start: typeof active.selectionStart === "number" ? active.selectionStart : null,
+    end: typeof active.selectionEnd === "number" ? active.selectionEnd : null,
+  };
+}
+
+function restoreExploreFocus(snap) {
+  if (!snap || typeof document === "undefined") return;
+  const node = document.getElementById(snap.id);
+  if (!node) return;
+  node.focus?.({ preventScroll: true });
+  if (snap.start != null && snap.end != null && typeof node.setSelectionRange === "function") {
+    try {
+      const max = String(node.value || "").length;
+      node.setSelectionRange(Math.min(snap.start, max), Math.min(snap.end, max));
+    } catch {
+      // ignore inputs that disallow selection ranges
+    }
+  }
+}
 
 function savedViewQuery(view, overrides = {}) {
   const tags = overrides.tags ?? view.tags ?? [];
@@ -69,7 +136,8 @@ function buildTagBrowser(ctx, rawTags, selectedSet, onToggleTag) {
   const groups = {};
   for (const item of Array.isArray(rawTags) ? rawTags : []) {
     if (!item?.tag) continue;
-    const ns = item.tag.split(":")[0];
+    const colon = item.tag.indexOf(":");
+    const ns = colon > 0 ? item.tag.slice(0, colon) : "other";
     (groups[ns] ||= []).push(item);
   }
 
@@ -105,7 +173,7 @@ function buildTagBrowser(ctx, rawTags, selectedSet, onToggleTag) {
               "aria-pressed": String(selectedSet.has(item.tag)),
               onclick: () => onToggleTag(item.tag),
             },
-            item.tag.slice(ns.length + 1),
+            item.tag.includes(":") ? item.tag.slice(ns.length + 1) : item.tag,
             " ",
             el("i", {}, item.n),
           )),
@@ -146,8 +214,10 @@ function buildTagBrowser(ctx, rawTags, selectedSet, onToggleTag) {
   return el("div", {}, searchInp, listWrap);
 }
 
-async function renderModePanel(container, ctx, sidebarLane, filterQ, { days = 0, context = false, titlePrefix = null } = {}) {
+async function renderModePanel(container, ctx, sidebarLane, filterQ, { days = 0, context = false, titlePrefix = null, scope = null, onShellMounted = null } = {}) {
   const modeToggle = makeModeToggle(ctx, () => ctx.render(true));
+  const resolvedScope = scope || (typeof ctx.scopeNow === "function" ? ctx.scopeNow() : "mine");
+  const showMine = resolvedScope === "all";
 
   if (state.exploreView === "graph") {
     const panel = el("section", { class: "lane explore-view-frame" });
@@ -155,6 +225,8 @@ async function renderModePanel(container, ctx, sidebarLane, filterQ, { days = 0,
       el("div", { class: "lane-head" }, el("span", { class: "lane-title-group" }, titlePrefix || ctx.t("Info-unit graph")), el("div", { class: "lane-head-right" }, modeToggle)),
     );
     container.replaceChildren(el("div", { class: "grid g2" }, sidebarLane, panel));
+    ctx.enhanceGrids?.(container);
+    onShellMounted?.();
     const graphMod = await import("./graph.js");
     if (ctx.signal?.aborted) return;
     await graphMod.renderGraph(panel, ctx, { query: filterQ, context, embedded: true });
@@ -163,51 +235,93 @@ async function renderModePanel(container, ctx, sidebarLane, filterQ, { days = 0,
 
   if (state.exploreView === "gantt") {
     const panel = el("section", { class: "lane explore-view-frame" });
-    panel.appendChild(
+    const loading = el("div", { class: "status", style: "padding:12px 14px" }, ctx.t("Loading timeline…"));
+    panel.append(
       el("div", { class: "lane-head" }, el("span", { class: "lane-title-group" }, titlePrefix || ctx.t("Topic timeline")), el("div", { class: "lane-head-right" }, modeToggle)),
+      loading,
     );
-    panel.appendChild(el("div", { class: "status", style: "padding:12px 14px" }, ctx.t("Loading timeline…")));
     container.replaceChildren(el("div", { class: "grid g2" }, sidebarLane, panel));
+    ctx.enhanceGrids?.(container);
+    onShellMounted?.();
     const units = await ctx.api(`/api/units?${filterQ}`, undefined, { signal: ctx.signal });
     if (ctx.signal?.aborted) return;
     const list = Array.isArray(units) ? units : (units?.items || []);
-    const loading = panel.querySelector(".status");
-    if (loading) loading.remove();
+    loading.remove();
     const ganttMod = await import("./gantt.js");
     if (ctx.signal?.aborted) return;
-    await ganttMod.renderGantt(panel, ctx, list, { days, embedded: true });
+    await ganttMod.renderGantt(panel, ctx, list, { days, embedded: true, showMine });
     return;
   }
+
+  const listPanel = el("section", { class: "lane" });
+  const listLoading = el("div", { class: "status", style: "padding:12px 14px" }, ctx.t("Loading…"));
+  listPanel.append(
+    el("div", { class: "lane-head" }, el("span", { class: "lane-title-group" }, titlePrefix || ctx.t("Matching units")), el("div", { class: "lane-head-right" }, modeToggle)),
+    listLoading,
+  );
+  container.replaceChildren(el("div", { class: "grid g2" }, sidebarLane, listPanel));
+  ctx.enhanceGrids?.(container);
+  onShellMounted?.();
 
   const units = await ctx.api(`/api/units?${filterQ}`, undefined, { signal: ctx.signal });
   if (ctx.signal?.aborted) return;
   const list = Array.isArray(units) ? units : (units?.items || []);
-  const cards = list.map((u) => ctx.unitCard(u, { highlightMine: !!u.for_me }));
+  const totalCount = typeof units?.total === "number" ? units.total : null;
+  const truncated = (totalCount != null && totalCount > list.length) || list.length >= EXPLORE_LIMIT;
+  const truncNotice = truncated
+    ? el(
+        "div",
+        {
+          class: "status",
+          style: "padding:6px 10px;margin-bottom:8px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--card)",
+        },
+        totalCount != null
+          ? ctx.t("Showing {shown} / matching {total}", { shown: list.length, total: totalCount })
+          : ctx.t("Showing first {n} matches — narrow filters to see more.", { n: EXPLORE_LIMIT }),
+      )
+    : null;
+  const countLabel = truncated ? (totalCount != null ? `${list.length}/${totalCount}` : `${list.length}+`) : list.length;
+  const cards = list.map((u) => ctx.unitCard(u, { highlightMine: showMine && !!u.for_me }));
   const ulane = ctx.lane(
     titlePrefix || ctx.t("Matching units"),
-    list.length,
-    cards,
+    countLabel,
+    truncNotice ? [truncNotice, ...cards] : cards,
     {
       empty: ctx.t("Nothing here."),
       headerRight: modeToggle,
     },
   );
-  container.replaceChildren(el("div", { class: "grid g2" }, sidebarLane, ulane));
+  listLoading.remove();
+  if (listPanel.parentNode?.replaceChild) {
+    listPanel.parentNode.replaceChild(ulane, listPanel);
+  } else {
+    container.replaceChildren(el("div", { class: "grid g2" }, sidebarLane, ulane));
+  }
 }
 
 async function renderSavedViewMode(container, ctx, view) {
   const title = ctx.lang() === "zh" ? (view.name_zh || ctx.t(view.name || "")) : (view.name || "");
   const tags = Array.isArray(view.tags) ? view.tags : [];
   const filterQ = savedViewQuery(view);
+  const orderKey = view.order || "activity";
+  const orderLabel = ctx.t(ORDER_LABELS[orderKey] || orderKey);
+  const kindLabel = view.kind
+    ? String(view.kind).split(",").map((k) => k.trim()).filter(Boolean).map((k) => ctx.kindName(k)).join(", ")
+    : ctx.t("All kinds");
+  const statusLabel = !view.status
+    ? ctx.t("Open + done")
+    : view.status === "all"
+      ? ctx.t("All statuses")
+      : String(view.status).split(",").map((s) => s.trim()).filter(Boolean).map((s) => ctx.wordName(s)).join(", ");
 
   const kvRow = (label, val) => (val ? el("tr", {}, el("td", {}, label), el("td", {}, val)) : null);
   const table = el(
     "table",
     { class: "filter-kv" },
     kvRow(ctx.t("Scope"), view.mine ? ctx.t("For me") : ctx.t("Everything")),
-    kvRow(ctx.t("Sort"), view.order || "activity"),
-    kvRow(ctx.t("Kind"), view.kind || ctx.t("All kinds")),
-    kvRow(ctx.t("Status"), view.status || ctx.t("Open + done")),
+    kvRow(ctx.t("Sort"), orderLabel),
+    kvRow(ctx.t("Kind"), kindLabel),
+    kvRow(ctx.t("Status"), statusLabel),
   );
 
   const tagChips = tags.length
@@ -227,7 +341,7 @@ async function renderSavedViewMode(container, ctx, view) {
       tagChips,
       el("div", { class: "acts", style: "margin-top:10px" }, el("button", {
         type: "button",
-        class: "b",
+        class: "btn primary",
         onclick: () => {
           Object.assign(state.exploreFilters, {
             query: "",
@@ -247,7 +361,12 @@ async function renderSavedViewMode(container, ctx, view) {
     ],
   );
 
-  await renderModePanel(container, ctx, sidebar, filterQ, { days: 0, context: false, titlePrefix: title });
+  await renderModePanel(container, ctx, sidebar, filterQ, {
+    days: 0,
+    context: false,
+    titlePrefix: title,
+    scope: view.mine ? "mine" : "all",
+  });
 }
 
 export async function render(container, ctx) {
@@ -256,9 +375,9 @@ export async function render(container, ctx) {
     return;
   }
 
+  const focusSnap = captureExploreFocus();
   const f = state.exploreFilters;
-  const tagUrl = `/api/tags${f.days ? `?days=${f.days}` : ""}`;
-  const rawTags = await ctx.api(tagUrl, undefined, { signal: ctx.signal });
+  const rawTags = await fetchTagsCached(ctx, f.days);
   if (ctx.signal?.aborted) return;
 
   const apply = () => {
@@ -270,12 +389,12 @@ export async function render(container, ctx) {
     id: "explore-keywords",
     value: f.query || "",
     placeholder: ctx.t("Title / summary; spaces = AND"),
-    style: "width:100%",
+    style: "flex:1;min-width:0",
   });
   const searchForm = el(
     "form",
     {
-      style: "display:flex;gap:6px;margin-bottom:10px",
+      style: "display:flex;gap:6px;align-items:center;margin-bottom:10px",
       onsubmit: (e) => {
         e.preventDefault();
         f.query = keyword.value.trim();
@@ -283,7 +402,7 @@ export async function render(container, ctx) {
       },
     },
     keyword,
-    el("button", { class: "b", type: "submit" }, ctx.t("Apply")),
+    el("button", { class: "btn primary", type: "submit" }, ctx.t("Apply")),
   );
 
   const sortSel = makeSelect(
@@ -451,5 +570,6 @@ export async function render(container, ctx) {
   await renderModePanel(container, ctx, tagLane, filterQ, {
     days: f.days,
     context: !!f.context,
+    onShellMounted: () => restoreExploreFocus(focusSnap),
   });
 }

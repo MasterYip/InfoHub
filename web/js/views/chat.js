@@ -10,45 +10,78 @@ import { _t } from "../i18n.js";
 import { renderMarkdown as defaultRenderMarkdown } from "../markdown.js";
 import { scopeNow as defaultScopeNow, state } from "../state.js";
 
-const DEMO_CHAT = [
-  {
-    role: "user",
-    content: "What are my deadlines this week, and what's the main thing happening in MimicNet?",
-  },
-  {
-    role: "assistant",
-    cost: 0.0094,
-    changes: [],
-    content:
-      "**This week's deadline**\n- Submit the workshop paper draft [[u:34]] — flagged as high importance in [[g:Robotics RL & Control]].\n\n"
-      + "**MimicNet right now**\nThe big active thread is *MimicNet reproduction and cross-domain transfer* [[u:7]] — the group is reproducing the "
-      + "motion-imitation method and checking where it transfers. Two concrete follow-ups:\n"
-      + "1. Compare the two retargeting implementations and note the trade-offs [[u:12]] ([[p:Diego]])\n"
-      + "2. The merge decision was made: fold the RGMT-style variant into the main repo.\n\n"
-      + "Also worth a look: the action-plan-then-distill idea [[u:6]] from the world-model thread.",
-  },
-];
-
-let demoSeeded = false;
-
-function maybeSeedDemo() {
-  if (demoSeeded || state.chat.length) return;
-  try {
-    const search = globalThis.location?.search || "";
-    if (new URLSearchParams(search).get("demo") === "chat") {
-      state.chat = DEMO_CHAT.map((m) => ({ ...m, changes: m.changes ? [...m.changes] : undefined }));
-      demoSeeded = true;
-    }
-  } catch {
-    // ignore malformed location in headless tests
+function redirectToLogin() {
+  if (typeof globalThis.location !== "undefined") {
+    const next = encodeURIComponent(globalThis.location.pathname + globalThis.location.search);
+    globalThis.location.href = `/login?next=${next}`;
   }
 }
 
-export async function render(container, ctx = {}) {
-  maybeSeedDemo();
+async function postChatStream(path, body, onEvent, { signal, onResponseOpened } = {}) {
+  let resp;
+  try {
+    resp = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch (err) {
+    if (err?.name !== "AbortError") err.allowFallback = true;
+    throw err;
+  }
+  if (resp.status === 401) {
+    redirectToLogin();
+    const err = new Error("login required");
+    err.allowFallback = false;
+    throw err;
+  }
+  if (!resp.ok || !resp.body) {
+    const err = new Error("no stream");
+    err.allowFallback = resp.status === 404 || resp.status === 405;
+    throw err;
+  }
+  onResponseOpened?.();
+  const reader = resp.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  const dispatch = (record) => {
+    const line = record.split("\n").find((l) => l.startsWith("data:"));
+    if (!line) return;
+    let ev;
+    try {
+      ev = JSON.parse(line.slice(5).trim());
+    } catch {
+      return;
+    }
+    onEvent?.(ev);
+  };
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) {
+      buf += dec.decode();
+      break;
+    }
+    buf += dec.decode(value, { stream: true });
+    let idx;
+    while ((idx = buf.indexOf("\n\n")) >= 0) {
+      dispatch(buf.slice(0, idx));
+      buf = buf.slice(idx + 2);
+    }
+  }
+  if (buf.trim()) dispatch(buf.trim());
+}
 
+function isErrorOrEmptyAssistant(m) {
+  if (m.role !== "assistant") return false;
+  const content = String(m.content || "").trim();
+  return !content || content.startsWith("⚠");
+}
+
+export async function render(container, ctx = {}) {
   const callApi = ctx.api || defaultApi;
-  const callStream = ctx.apiStream || defaultApiStream;
+  const hasCustomStream = !!(ctx.apiStream && ctx.apiStream !== defaultApiStream);
+  const callStream = hasCustomStream ? ctx.apiStream : postChatStream;
   const t = ctx.t || _t;
   const md = ctx.renderMarkdown || defaultRenderMarkdown;
   const linkify = ctx.linkedText || defaultLinkedText;
@@ -79,22 +112,20 @@ export async function render(container, ctx = {}) {
     "span",
     {
       class: "src kind-badge",
-      title: scopeValue === "mine"
-        ? t("Only what concerns you: @mentions, direct chats, your own messages, your names, homework and deadlines, and anything you marked as for me")
-        : t("Every chat you follow"),
+      title: t("AI tools read default scope"),
     },
-    `${t("Scope")}: ${t(scopeValue === "mine" ? "For me" : "Everything")}`,
+    `${t("Scope")}: ${t(scopeValue === "mine" ? "For me" : "Everything")} · ${t("AI tools read default scope")}`,
   );
 
   const tools = el(
     "div",
-    { class: "chips", style: "justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px" },
+    { class: "chips chat-tools", style: "justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px" },
     scopePill,
     el(
       "div",
       { style: "display:flex;align-items:center;gap:8px" },
       copyStatus,
-      el("button", { type: "button", class: "b", onclick: copyApiGuide }, t("Copy Agent API")),
+      el("button", { type: "button", class: "btn sm", onclick: copyApiGuide }, t("Copy Agent API")),
     ),
   );
 
@@ -113,16 +144,16 @@ export async function render(container, ctx = {}) {
     rows: "1",
     placeholder: t("Message the assistant… (Enter)"),
     "aria-label": t("Message the assistant… (Enter)"),
-    style: "flex:1;min-height:40px;max-height:160px;resize:vertical;padding:8px 10px",
+    style: "flex:1;min-height:38px;max-height:160px;resize:vertical",
   });
   input.value = state.chatDraft || "";
   input.oninput = () => {
     state.chatDraft = input.value;
   };
 
-  const sendBtn = el("button", { type: "button", class: "btn primary", style: "height:40px;padding:0 16px" }, t("Send"));
-  const stopBtn = el("button", { type: "button", class: "btn danger", hidden: true, style: "height:40px;padding:0 14px" }, "Stop");
-  const clearBtn = el("button", { type: "button", class: "btn ghost", style: "height:40px;padding:0 12px" }, t("Clear"));
+  const sendBtn = el("button", { type: "button", class: "btn primary" }, t("Send"));
+  const stopBtn = el("button", { type: "button", class: "btn danger", hidden: true }, t("Stop"));
+  const clearBtn = el("button", { type: "button", class: "btn ghost" }, t("Clear"));
 
   const syncControls = () => {
     const busy = !!state.chatBusy;
@@ -139,7 +170,7 @@ export async function render(container, ctx = {}) {
         { class: "meta" },
         el("b", { style: "color:var(--ink)" }, m.role === "user" ? t("You") : t("Assistant")),
         m.changes && m.changes.length ? el("span", { class: "tag" }, t("{n} change(s)", { n: m.changes.length })) : null,
-        m.cost ? el("span", { class: "ago" }, `$${m.cost}`) : null,
+        m.cost ? el("span", { class: "ago" }, `$${Number(m.cost).toFixed(4)}`) : null,
         m.role === "assistant" && m.content && !m.streaming
           ? el("button", { type: "button", class: "b msg-copy", title: t("Copy reply"), onclick: (e) => copy(m.content, e.currentTarget) }, t("⧉ copy"))
           : null,
@@ -158,10 +189,7 @@ export async function render(container, ctx = {}) {
           el("div", { class: "reasoning-text", dataset: { follow: m.streaming ? "1" : "0" } }, m.reasoning),
         );
         summary.onclick = () => {
-          const raf = globalThis.requestAnimationFrame || ((fn) => setTimeout(fn, 0));
-          raf(() => {
-            m.reasoningOpen = details.open;
-          });
+          m.reasoningOpen = !details.open;
         };
         reasoning = details;
       }
@@ -200,7 +228,7 @@ export async function render(container, ctx = {}) {
     const raf = globalThis.requestAnimationFrame || ((fn) => setTimeout(fn, 0));
     raf(() => {
       drawQueued = false;
-      draw();
+      if (!ctx.signal?.aborted) draw();
     });
   };
 
@@ -219,7 +247,9 @@ export async function render(container, ctx = {}) {
     state.chatDraft = "";
     input.value = "";
 
-    const payload = state.chat.map((m) => ({ role: m.role, content: m.content }));
+    const payload = state.chat
+      .filter((m) => String(m.content || "").trim() && !isErrorOrEmptyAssistant(m))
+      .map((m) => ({ role: m.role, content: m.content }));
     const asst = { role: "assistant", content: "", reasoning: "", changes: [], cost: 0, status: "", streaming: true };
     state.chat.push(asst);
     scrollPinned = true;
@@ -230,9 +260,11 @@ export async function render(container, ctx = {}) {
     draw();
     ctx.setStatus?.(t("thinking…"));
 
+    let responseOpened = false;
     let streamStarted = false;
     let streamDone = false;
     let streamError = null;
+    let canFallback = false;
 
     const onEvent = (ev) => {
       if (!ev || typeof ev !== "object") return;
@@ -246,13 +278,13 @@ export async function render(container, ctx = {}) {
         scheduleDraw();
       } else if (ev.type === "status") {
         asst.status = ev.text || "";
-        ctx.setStatus?.(ev.text || "");
+        if (!ctx.signal?.aborted) ctx.setStatus?.(ev.text || "");
         scheduleDraw();
       } else if (ev.type === "error") {
-        streamError = ev.text || "stream failed";
+        streamError = ev.text || t("stream failed");
         asst.content = `${asst.content ? `${asst.content}\n\n` : ""}⚠ ${streamError}`;
         streamDone = true;
-        draw();
+        if (!ctx.signal?.aborted) draw();
       } else if (ev.type === "done") {
         asst.status = "";
         asst.changes = Array.isArray(ev.changes) ? ev.changes : [];
@@ -263,21 +295,32 @@ export async function render(container, ctx = {}) {
 
     try {
       try {
-        await callStream("/api/chat/stream", { messages: payload }, onEvent, { signal: activeAbort.signal });
-        if (streamStarted && !streamDone && !userStopped) {
-          streamError = "stream ended before the assistant finished";
+        await callStream(
+          "/api/chat/stream",
+          { messages: payload },
+          onEvent,
+          { signal: activeAbort.signal, onResponseOpened: () => { responseOpened = true; } },
+        );
+        if (!streamDone && !userStopped) {
+          streamError = t("stream ended before the assistant finished");
         }
       } catch (err) {
         if (userStopped || err?.name === "AbortError") {
           streamDone = true;
-        } else if (!streamStarted) {
-          streamError = err;
+        } else if (!hasCustomStream) {
+          if (!responseOpened && !streamStarted && err?.allowFallback) {
+            canFallback = true;
+          } else {
+            streamError = err?.message || t("stream interrupted before the assistant finished");
+          }
+        } else if (!streamStarted && err?.message !== "login required") {
+          canFallback = true;
         } else if (!streamDone) {
-          streamError = "stream interrupted before the assistant finished";
+          streamError = err?.message || t("stream interrupted before the assistant finished");
         }
       }
 
-      if (!streamStarted && !userStopped) {
+      if (canFallback && !streamStarted && !responseOpened && !userStopped) {
         try {
           const r = await callApi("/api/chat", { messages: payload }, { signal: activeAbort.signal });
           if (r?.error) {
@@ -302,17 +345,25 @@ export async function render(container, ctx = {}) {
       asst.streaming = false;
       state.chatBusy = false;
       activeAbort = null;
-      const doneText = asst.changes?.length
-        ? t("{n} change(s) applied", { n: asst.changes.length })
-        : userStopped
-          ? t("stream ended")
-          : streamError
-            ? t("stream ended")
-            : "";
-      ctx.setStatus?.(doneText);
-      syncControls();
-      draw();
-      if (!ctx.signal?.aborted) input.focus?.();
+      if (userStopped && !String(asst.content || "").trim() && !(asst.changes && asst.changes.length)) {
+        const idx = state.chat.indexOf(asst);
+        if (idx >= 0) state.chat.splice(idx, 1);
+      }
+      if (!ctx.signal?.aborted) {
+        const doneText = asst.changes?.length
+          ? t("{n} change(s) applied", { n: asst.changes.length })
+          : userStopped
+            ? t("Stopped")
+            : streamError
+              ? t("Stream error: {error}", { error: String(streamError) })
+              : "";
+        ctx.setStatus?.(doneText);
+        syncControls();
+        draw();
+        const activeEl = globalThis.document?.activeElement;
+        const focusInChat = !activeEl || activeEl === globalThis.document?.body || container.contains?.(activeEl);
+        if (focusInChat) input.focus?.();
+      }
     }
   };
 
@@ -338,6 +389,6 @@ export async function render(container, ctx = {}) {
   syncControls();
   draw();
 
-  const bar = el("div", { class: "chat-bar", style: "align-items:flex-end" }, input, sendBtn, stopBtn, clearBtn);
-  container.replaceChildren(el("div", {}, tools, log, bar));
+  const bar = el("div", { class: "chat-bar" }, input, sendBtn, stopBtn, clearBtn);
+  container.replaceChildren(el("div", { class: "chat-page" }, tools, log, bar));
 }

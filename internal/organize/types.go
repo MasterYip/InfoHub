@@ -481,6 +481,7 @@ type SummaryChannel struct {
 	Important   int                `json:"important"`
 	Highlights  []SummaryHighlight `json:"highlights,omitempty"`
 	Units       []SummaryUnit      `json:"units,omitempty"`
+	CanRefresh  bool               `json:"can_refresh,omitempty"`
 }
 
 // SummarySourceCount summarizes message volume per source.

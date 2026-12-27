@@ -6,9 +6,9 @@ import { dayKey, el, fmt, now, safeLink, srcBadge } from "../dom-core.js";
 import { AGENT_STATES, LOCALE, _t, kindName } from "../i18n.js";
 import { mdInline, refChip, renderMarkdown } from "../markdown.js";
 import { loadColWidths, saveColWidths, state } from "../state.js";
-import { setStatusText } from "../toast.js";
+import { setStatusText, showToast } from "../toast.js";
 import { arkState } from "./ark-push.js";
-import { linkedText, setUnitRenderer } from "./float-card.js";
+import { closeUnitCards, linkedText, setUnitRenderer } from "./float-card.js";
 import { createTagEditor, tagChips } from "./tag-editor.js";
 import { editUnit } from "./unit-edit.js";
 import { showUnitMenu } from "./unit-menu.js";
@@ -69,15 +69,23 @@ export function teachButton(kind, source, value, label, onDone) {
     onclick: async (e) => {
       const btn = e.currentTarget;
       btn.disabled = true;
-      await api("/api/teach", { kind, source, value, label });
-      setStatusText(`✓ ${_t("{label} applied", { label: String(label).replace(/^[★→👁]\s*/u, "") })}`);
-      const movesCard = kind === "mute" || kind === "watch" || kind === "digest";
-      if (movesCard) {
-        (onDone || refreshHandler)?.();
-      } else {
-        btn.textContent = _t("✓ done");
-        btn.classList.add("ok-btn");
-        onDone?.();
+      try {
+        const res = await api("/api/teach", { kind, source, value, label });
+        if (!res || res.error) throw new Error(res?.error || _t("no response"));
+        const msg = `✓ ${_t("{label} applied", { label: String(label).replace(/^[★→👁]\s*/u, "") })}`;
+        setStatusText(msg);
+        showToast(msg, { tone: "ok", duration: 1800 });
+        const movesCard = kind === "mute" || kind === "watch" || kind === "digest";
+        if (movesCard) {
+          (onDone || refreshHandler)?.();
+        } else {
+          btn.textContent = _t("✓ done");
+          btn.classList.add("ok-btn");
+          onDone?.();
+        }
+      } catch (err) {
+        btn.disabled = false;
+        showToast(err?.message || String(err), { tone: "error" });
       }
     },
   }, label);
@@ -106,9 +114,16 @@ export function msgCard(m, opts = {}) {
         type: "button",
         class: "b",
         onclick: async (e) => {
-          e.currentTarget.disabled = true;
-          await api("/api/done", { id: m.id });
-          refresh?.();
+          const btn = e.currentTarget;
+          btn.disabled = true;
+          try {
+            const res = await api("/api/done", { id: m.id });
+            if (!res || res.error) throw new Error(res?.error || _t("no response"));
+            refresh?.();
+          } catch (err) {
+            btn.disabled = false;
+            showToast(err?.message || String(err), { tone: "error" });
+          }
         },
       }, _t("✓ Done")),
       link ? el("a", { class: "b", href: link, target: "_blank", rel: "noopener noreferrer" }, _t("Open")) : null,
@@ -122,6 +137,7 @@ export function unitCard(unit, opts = {}) {
   const depth = typeof opts === "number" ? opts : (opts.depth || 0);
   const onRefresh = (typeof opts === "object" ? opts.onRefresh : null) || refreshHandler;
   const onTagClick = (typeof opts === "object" ? opts.onTagClick : null) || tagHandler;
+  const inFloat = typeof opts === "object" && !!opts.inFloat;
   const highlightMine = typeof opts === "object" && opts.highlightMine && unit.for_me;
 
   unit.tags = Array.isArray(unit.tags) ? unit.tags : [];
@@ -177,7 +193,7 @@ export function unitCard(unit, opts = {}) {
     el("button", {
       type: "button",
       class: "b",
-      onclick: () => editUnit(unit.id, { onSaved: onRefresh }).catch((err) => setStatusText(err.message)),
+      onclick: () => editUnit(unit.id, { onSaved: onRefresh }).catch((err) => showToast(err?.message || String(err), { tone: "error" })),
     }, _t("Edit")),
   );
   const link = safeLink(unit.open_link);
@@ -193,20 +209,42 @@ export function unitCard(unit, opts = {}) {
     );
   }
   if (unit.status === "open" && unit.kind !== "digest") {
+    const decrementCountText = (txt) => {
+      if (txt == null) return txt;
+      const s = String(txt).trim();
+      if (/^\d+$/.test(s)) return String(Math.max(0, Number(s) - 1));
+      const m = s.match(/^(\d+)\s*\/\s*(\d+)$/);
+      if (m) return `${Math.max(0, Number(m[1]) - 1)}/${Math.max(0, Number(m[2]) - 1)}`;
+      return txt;
+    };
     const settleStatus = async (nextStatus) => {
       const btns = [...acts.querySelectorAll("button")];
       btns.forEach((b) => { b.disabled = true; });
-      const hideImmediately = !!box.closest?.("[data-today-grid]");
+      const hideImmediately = !inFloat && !!box.closest?.("[data-today-grid]");
+      const laneCountEl = hideImmediately ? box.closest?.(".lane")?.querySelector?.(".lane-count") : null;
+      const secCountEl = hideImmediately ? box.closest?.(".today-sec")?.querySelector?.(":scope > summary .n") : null;
+      const prevLaneCount = laneCountEl?.textContent;
+      const prevSecCount = secCountEl?.textContent;
       box.classList.add("is-settling");
-      if (hideImmediately) box.hidden = true;
+      if (hideImmediately) {
+        box.hidden = true;
+        if (laneCountEl) laneCountEl.textContent = decrementCountText(prevLaneCount);
+        if (secCountEl) secCountEl.textContent = decrementCountText(prevSecCount);
+      }
       try {
-        await api(`/api/unit/${unit.id}?minimal=1`, { status: nextStatus });
+        const res = await api(`/api/unit/${unit.id}?minimal=1`, { status: nextStatus });
+        if (!res || res.error) throw new Error(res?.error || _t("no response"));
+        if (inFloat) closeUnitCards();
         onRefresh?.();
       } catch (err) {
-        if (hideImmediately) box.hidden = false;
+        if (hideImmediately) {
+          box.hidden = false;
+          if (laneCountEl && prevLaneCount !== undefined) laneCountEl.textContent = prevLaneCount;
+          if (secCountEl && prevSecCount !== undefined) secCountEl.textContent = prevSecCount;
+        }
         box.classList.remove("is-settling");
         btns.forEach((b) => { b.disabled = false; });
-        setStatusText(err?.message || String(err));
+        showToast(err?.message || String(err), { tone: "error" });
       }
     };
     acts.appendChild(el("button", {
@@ -229,24 +267,40 @@ export function unitCard(unit, opts = {}) {
   }, _t("🏷 Tag")));
 
   const more = el("div", { class: "kids", hidden: true });
-  acts.appendChild(el("button", {
+  let expanding = false;
+  const expandBtn = el("button", {
     type: "button",
     class: "b",
     onclick: async () => {
+      if (expanding) return;
       if (!more.hidden) {
         more.hidden = true;
+        expandBtn.textContent = _t("Expand");
         return;
       }
-      const full = await api(`/api/unit/${unit.id}?depth=1`);
-      more.replaceChildren(
-        ...(full.agent_task ? [agentTaskStatus(full.agent_task)] : []),
-        ...(full.parents || []).map((p) => el("div", { class: "msg" }, el("i", {}, _t("in: ")), refChip("u", String(p.id), p.title))),
-        ...(full.children || []).map((c) => unitCard(c, { depth: depth + 1, onRefresh, onTagClick })),
-        ...(full.messages || []).map((m) => el("div", { class: "msg" }, el("i", {}, `${fmt(m.sent_at, LOCALE())} ${m.sender_name || ""}: `), linkedText(m.text || ""))),
-      );
-      more.hidden = false;
+      expanding = true;
+      expandBtn.disabled = true;
+      try {
+        const full = await api(`/api/unit/${unit.id}?depth=1`);
+        if (!full || full.error) throw new Error(full?.error || _t("no response"));
+        if (!more.isConnected) return;
+        more.replaceChildren(
+          ...(full.agent_task ? [agentTaskStatus(full.agent_task)] : []),
+          ...(full.parents || []).map((p) => el("div", { class: "msg" }, el("i", {}, _t("in: ")), refChip("u", String(p.id), p.title))),
+          ...(full.children || []).map((c) => unitCard(c, { depth: depth + 1, onRefresh, onTagClick })),
+          ...(full.messages || []).map((m) => el("div", { class: "msg" }, el("i", {}, `${fmt(m.sent_at, LOCALE())} ${m.sender_name || ""}: `), linkedText(m.text || ""))),
+        );
+        more.hidden = false;
+        expandBtn.textContent = _t("Collapse");
+      } catch (err) {
+        showToast(err?.message || String(err), { tone: "error" });
+      } finally {
+        expanding = false;
+        expandBtn.disabled = false;
+      }
     },
-  }, _t("Expand")));
+  }, _t("Expand"));
+  acts.appendChild(expandBtn);
 
   box.append(acts, tagEditor.element, more);
   return box;
@@ -290,7 +344,7 @@ export function byDay(units, key, opts = {}) {
 
 export function createSkeleton(count = 3, grid = false) {
   const cards = Array.from({ length: count }, () => el("div", { class: "skel-card", "aria-hidden": "true" }));
-  return el("div", { class: grid ? "skel-grid" : "skel-list", role: "status", "aria-label": "Loading" }, ...cards);
+  return el("div", { class: grid ? "skel-grid" : "skel-list", role: "status", "aria-label": _t("Loading") }, ...cards);
 }
 
 export function enhanceGrids(root, tab = state.tab) {
@@ -338,10 +392,12 @@ export function enhanceGrids(root, tab = state.tab) {
           document.body.style.cursor = "";
           document.removeEventListener("mousemove", onMove);
           document.removeEventListener("mouseup", onUp);
+          window.removeEventListener("blur", onUp);
           saveColWidths(tab, n, fr);
         };
         document.addEventListener("mousemove", onMove);
         document.addEventListener("mouseup", onUp);
+        window.addEventListener("blur", onUp);
       };
     }
     apply();

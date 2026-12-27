@@ -409,11 +409,13 @@ describe("Wave 2C-2 views behavioral smoke", () => {
     assert.match(container.textContent, /everything is organized/);
   });
 
-  it("chat.js renders workspace controls, scope pill, and sample demo conversation", async () => {
+  it("chat.js renders workspace controls, scope pill, and seeded conversation", async () => {
     const stateMod = await import("../../web/js/state.js");
-    stateMod.state.chat = [];
+    stateMod.state.chat = [
+      { role: "user", content: "What's happening in MimicNet?" },
+      { role: "assistant", cost: 0.0094, changes: [], content: "Active thread **MimicNet** [[u:7]]." },
+    ];
     stateMod.state.chatDraft = "draft text";
-    globalThis.location.search = "?demo=chat";
 
     const mod = await import("../../web/js/views/chat.js");
     const container = document.createElement("main");
@@ -424,6 +426,8 @@ describe("Wave 2C-2 views behavioral smoke", () => {
     assert.match(container.textContent, /Copy Agent API/);
     assert.match(container.textContent, /Scope: For me/);
     assert.match(container.textContent, /MimicNet/);
+    assert.match(container.textContent, /\$0\.0094/);
+    assert.ok(container.querySelector(".chat-page"));
     const input = container.querySelector("#chat-input");
     assert.ok(input);
     assert.equal(input.value, "draft text");
@@ -588,11 +592,37 @@ describe("status viewport layout & run log styling", () => {
   it("locks status-page to viewport height and prevents run timestamp wrapping", () => {
     const css = fs.readFileSync(path.join(REPO_ROOT, "web", "css", "views.css"), "utf8");
     const statusSrc = fs.readFileSync(path.join(VIEWS_DIR, "status.js"), "utf8");
-    assert.match(css, /\.status-page\s*\{[^}]*height:\s*calc\(100vh - var\(--topbar\) - 28px\)/);
+    assert.match(css, /\.status-page\s*\{[^}]*height:\s*calc\(100dvh - var\(--topbar\) - var\(--pad-md\) - var\(--pad-lg\)\)/);
     assert.match(css, /\.status-page\s*\{[^}]*overflow:\s*hidden/);
     assert.match(css, /\.run \.t\s*\{[^}]*white-space:\s*nowrap/);
     assert.match(css, /\.run\s*\{[^}]*max-content/);
     assert.match(statusSrc, /status-page/);
     assert.match(statusSrc, /function formatUsd\(/);
+  });
+});
+
+describe("F-0351 full-pages UX audit regressions", () => {
+  it("preserves Gantt sticky headers, mobile live-grid, viewport math, search teach:false, and decimal budget", () => {
+    const viewsCss = fs.readFileSync(path.join(REPO_ROOT, "web", "css", "views.css"), "utf8");
+    const appCss = fs.readFileSync(path.join(REPO_ROOT, "web", "css", "app.css"), "utf8");
+    const searchSrc = fs.readFileSync(path.join(VIEWS_DIR, "search.js"), "utf8");
+    const settingsSrc = fs.readFileSync(path.join(VIEWS_DIR, "settings.js"), "utf8");
+    const groupsSrc = fs.readFileSync(path.join(VIEWS_DIR, "groups.js"), "utf8");
+
+    assert.match(viewsCss, /\.gantt-chart\s*\{[^}]*overflow:\s*clip/);
+    assert.match(viewsCss, /\.gantt-host\s*\{[^}]*flex:\s*1 1 auto/);
+    assert.match(viewsCss, /\.gantt-bar\.light-ink\s*\{[^}]*color:\s*#0f172a/);
+    assert.match(viewsCss, /\.live-grid\s*\{[^}]*minmax\(min\(360px,\s*100%\),\s*1fr\)/);
+    assert.match(viewsCss, /\.chat-page\s*\{[^}]*100dvh - var\(--topbar\) - var\(--pad-md\) - var\(--pad-lg\)/);
+    assert.match(viewsCss, /\.search-page\s*\{[^}]*100dvh - var\(--topbar\) - var\(--pad-md\) - var\(--pad-lg\)/);
+    assert.match(viewsCss, /\.status-page\s*\{[^}]*100dvh - var\(--topbar\) - var\(--pad-md\) - var\(--pad-lg\)/);
+    assert.match(viewsCss, /\.explore-view-frame\s*\{[^}]*100dvh - var\(--topbar\) - var\(--pad-md\) - var\(--pad-lg\)/);
+    assert.match(viewsCss, /\.chat-policy-sel\s*\{/);
+    assert.match(appCss, /\.grid\.resizable\s*\{\s*grid-template-columns:\s*1fr !important/);
+    assert.match(searchSrc, /teach:\s*false/);
+    assert.match(settingsSrc, /"ai\.daily_budget_usd":\s*\{[^}]*step:\s*"any"/);
+    assert.match(settingsSrc, /chat-policy-sel/);
+    assert.ok(groupsSrc.indexOf("const pendingFetches = new Map()") >= 0 || groupsSrc.indexOf("const pendingFetches = new Set()") >= 0);
+    assert.ok(groupsSrc.indexOf("pendingFetches") < groupsSrc.indexOf("export async function render("));
   });
 });

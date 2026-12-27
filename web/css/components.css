@@ -7,8 +7,12 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   padding: var(--pad-md);
-  max-height: calc(100vh - var(--topbar) - 28px);
+  max-height: calc(100dvh - var(--topbar) - var(--pad-md) - var(--pad-lg));
   overflow: auto;
+}
+.lane {
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 .lane-head, .lane > h2 {
   position: sticky;
@@ -426,7 +430,10 @@
   animation: ih-shimmer 1.3s ease-in-out infinite;
 }
 .skel-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap-md); }
-@media (max-width: 1000px) { .skel-grid { grid-template-columns: 1fr; } }
+@media (max-width: 1000px) {
+  .skel-grid { grid-template-columns: 1fr; }
+  .lane { max-height: none; }
+}
 @keyframes ih-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 
 @media (max-width: 480px) {

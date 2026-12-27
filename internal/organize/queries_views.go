@@ -166,10 +166,12 @@ func (s *Service) Summary(ctx context.Context, hours float64, query string, opts
 		topIdx := map[chanKey]int{}
 		var clauses []string
 		var topArgs []any
+		larkRefreshable := s.cfg != nil && s.cfg.GetBool("sources.lark.enabled", false)
 		for _, r := range dRows {
 			idx := len(res.Digest)
+			src := r.Str("source")
 			ch := SummaryChannel{
-				Source:      r.Str("source"),
+				Source:      src,
 				Account:     r.Str("account"),
 				Channel:     r.Str("channel"),
 				ChannelName: r.Str("channel_name"),
@@ -178,6 +180,7 @@ func (s *Service) Summary(ctx context.Context, hours float64, query string, opts
 				N:           int(r.Int("n")),
 				LastAt:      r.Int("last_at"),
 				Important:   int(r.Int("important")),
+				CanRefresh:  src == "lark" && larkRefreshable,
 			}
 			res.Digest = append(res.Digest, ch)
 			if idx < 30 {

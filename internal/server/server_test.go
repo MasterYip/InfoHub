@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"infohub/go/internal/auth"
 	"infohub/go/internal/config"
@@ -314,4 +315,183 @@ func TestCRUDGraphSyncAliasSettingsMaskingAndAgentDryRun(t *testing.T) {
 	}
 
 	_ = context.Background()
+}
+
+func TestTeachAndOrganizeNowAccountScoping(t *testing.T) {
+	app, ts, _ := newTestApp(t, "")
+	ctx := context.Background()
+	now := time.Now().Unix()
+
+	for _, acct := range []string{"acct_a", "acct_b"} {
+		if err := app.Store.UpsertChannel(ctx, store.ChannelInput{
+			Source: "lark", Account: acct, Channel: "shared_ch", ChannelName: "Shared", IsGroup: true, Policy: "watch",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := app.Store.AddMessages(ctx, []store.MessageInput{{
+			Source: "lark", Account: acct, ItemKey: "m_" + acct, Channel: "shared_ch",
+			ChannelName: "Shared", IsGroup: true, SentAt: now, Kind: "text", Text: "hi", Policy: "watch",
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	post := func(path, body string) map[string]any {
+		t.Helper()
+		resp, err := http.Post(ts.URL+path, "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			b, _ := io.ReadAll(resp.Body)
+			t.Fatalf("POST %s -> %d: %s", path, resp.StatusCode, b)
+		}
+		var out map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return out
+	}
+
+	chPolicy := func(source, account, channel string) string {
+		t.Helper()
+		var pol string
+		if err := app.Store.DB().Read(ctx, func(q sqlitedb.Querier) error {
+			row, ok, err := sqlitedb.QueryOne(ctx, q,
+				"SELECT policy FROM channels WHERE source=? AND account=? AND channel=?", source, account, channel)
+			if err != nil {
+				return err
+			}
+			if ok {
+				pol = row.Str("policy")
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return pol
+	}
+
+	// Account-scoped teach must not clobber sibling account sharing channel ID.
+	post("/api/teach", `{"kind":"digest","source":"lark","account":"acct_a","value":"shared_ch","label":"Shared"}`)
+	if gotA, gotB := chPolicy("lark", "acct_a", "shared_ch"), chPolicy("lark", "acct_b", "shared_ch"); gotA != "digest" || gotB != "watch" {
+		t.Fatalf("after account-scoped teach: acct_a=%q acct_b=%q, want digest/watch", gotA, gotB)
+	}
+	var msgPolA, msgPolB string
+	_ = app.Store.DB().Read(ctx, func(q sqlitedb.Querier) error {
+		ra, _, _ := sqlitedb.QueryOne(ctx, q, "SELECT policy FROM messages WHERE source='lark' AND account='acct_a' AND channel='shared_ch'")
+		rb, _, _ := sqlitedb.QueryOne(ctx, q, "SELECT policy FROM messages WHERE source='lark' AND account='acct_b' AND channel='shared_ch'")
+		msgPolA, msgPolB = ra.Str("policy"), rb.Str("policy")
+		return nil
+	})
+	if msgPolA != "digest" || msgPolB != "watch" {
+		t.Fatalf("message policies after account-scoped teach: acct_a=%q acct_b=%q, want digest/watch", msgPolA, msgPolB)
+	}
+
+	// Omitting account remains backward compatible and updates both accounts.
+	post("/api/teach", `{"kind":"mute","source":"lark","value":"shared_ch","label":"Shared"}`)
+	if gotA, gotB := chPolicy("lark", "acct_a", "shared_ch"), chPolicy("lark", "acct_b", "shared_ch"); gotA != "ignore" || gotB != "ignore" {
+		t.Fatalf("after unscoped teach: acct_a=%q acct_b=%q, want ignore/ignore", gotA, gotB)
+	}
+
+	// Seed 3 open watch segments sharing channel ID across source/account.
+	_ = app.Store.DB().WriteTx(ctx, func(q sqlitedb.Querier) error {
+		for _, s := range []struct{ src, acct string }{
+			{"lark", "acct_a"},
+			{"lark", "acct_b"},
+			{"slack", "acct_a"},
+		} {
+			if _, err := q.ExecContext(ctx,
+				"INSERT INTO segments(source,account,channel,channel_name,policy,start_at,end_at,n,closed,ai_done,updated_at) VALUES(?,?, 'ch_seg','Seg','watch',?,?,1,0,0,?)",
+				s.src, s.acct, now-60, now, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	segClosed := func(src, acct, ch string) int64 {
+		t.Helper()
+		var closed int64
+		_ = app.Store.DB().Read(ctx, func(q sqlitedb.Querier) error {
+			r, _, _ := sqlitedb.QueryOne(ctx, q,
+				"SELECT closed FROM segments WHERE source=? AND account=? AND channel=?", src, acct, ch)
+			closed = r.Int("closed")
+			return nil
+		})
+		return closed
+	}
+
+	post("/api/organize-now", `{"source":"lark","account":"acct_a","channel":"ch_seg"}`)
+	if segClosed("lark", "acct_a", "ch_seg") != 1 || segClosed("lark", "acct_b", "ch_seg") != 0 || segClosed("slack", "acct_a", "ch_seg") != 0 {
+		t.Fatalf("scoped organize-now clobbered sibling segment: lark:a=%d lark:b=%d slack:a=%d",
+			segClosed("lark", "acct_a", "ch_seg"), segClosed("lark", "acct_b", "ch_seg"), segClosed("slack", "acct_a", "ch_seg"))
+	}
+
+	// Backward compatible: channel-only closes remaining matching segments.
+	post("/api/organize-now", `{"channel":"ch_seg"}`)
+	if segClosed("lark", "acct_b", "ch_seg") != 1 || segClosed("slack", "acct_a", "ch_seg") != 1 {
+		t.Fatalf("channel-only organize-now did not close remaining segments: lark:b=%d slack:a=%d",
+			segClosed("lark", "acct_b", "ch_seg"), segClosed("slack", "acct_a", "ch_seg"))
+	}
+}
+
+func TestChannelsRefreshUpdatedCount(t *testing.T) {
+	yaml := `
+sources:
+  lark:
+    enabled: true
+    accounts:
+      - name: org_a
+        profile: p_a
+      - name: org_b
+        profile: p_b
+`
+	app, ts, _ := newTestApp(t, yaml)
+	app.Sync.Lark.Exec = func(_ context.Context, _ string, args []string, _ time.Duration) ([]byte, []byte, int, error) {
+		joined := strings.Join(args, " ")
+		if strings.Contains(joined, "p_a") {
+			if strings.Contains(joined, "--exclude-muted") {
+				return []byte(`{"ok":true,"data":{"chats":[{"chat_id":"a1","name":"A1","chat_mode":"group"}]}}`), nil, 0, nil
+			}
+			return []byte(`{"ok":true,"data":{"chats":[{"chat_id":"a1","name":"A1","chat_mode":"group"},{"chat_id":"a2","name":"A2","chat_mode":"group"}]}}`), nil, 0, nil
+		}
+		if strings.Contains(joined, "p_b") {
+			return []byte(`{"ok":true,"data":{"chats":[{"chat_id":"b1","name":"B1","chat_mode":"group"},{"chat_id":"b2","name":"B2","chat_mode":"group"},{"chat_id":"b3","name":"B3","chat_mode":"group"}]}}`), nil, 0, nil
+		}
+		return []byte(`{"ok":true,"data":{"chats":[]}}`), nil, 0, nil
+	}
+
+	resp, err := http.Post(ts.URL+"/api/channels/refresh", "application/json", strings.NewReader(`{"source":"lark"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("refresh status=%d body=%s", resp.StatusCode, b)
+	}
+	var out map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if out["updated"] != float64(5) {
+		t.Fatalf("updated = %v, want 5; full=%v", out["updated"], out)
+	}
+	if _, ok := out["lark-refresh:org_a"]; !ok {
+		t.Fatalf("missing backward-compatible lark-refresh:org_a key: %v", out)
+	}
+	if _, ok := out["lark-refresh:org_b"]; !ok {
+		t.Fatalf("missing backward-compatible lark-refresh:org_b key: %v", out)
+	}
+
+	// Unrefreshable source returns updated: 0.
+	resp2, err := http.Post(ts.URL+"/api/channels/refresh", "application/json", strings.NewReader(`{"source":"other"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp2.Body.Close()
+	var out2 map[string]any
+	_ = json.NewDecoder(resp2.Body).Decode(&out2)
+	if out2["updated"] != float64(0) {
+		t.Fatalf("other source refresh updated = %v, want 0", out2["updated"])
+	}
 }

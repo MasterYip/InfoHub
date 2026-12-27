@@ -27,8 +27,8 @@ export function clampFixedRect({ x, y, width, height, viewportWidth, viewportHei
 function clampMenuToViewport(menu, anchorX = null, anchorY = null) {
   if (!menu) return;
   const bounds = menu.getBoundingClientRect();
-  const vw = globalThis.innerWidth || 1024;
-  const vh = globalThis.innerHeight || 768;
+  const vw = document.documentElement.clientWidth || globalThis.innerWidth || 1024;
+  const vh = document.documentElement.clientHeight || globalThis.innerHeight || 768;
   const x = anchorX ?? (Number.isFinite(parseFloat(menu.style.left)) ? parseFloat(menu.style.left) : bounds.left);
   const y = anchorY ?? (Number.isFinite(parseFloat(menu.style.top)) ? parseFloat(menu.style.top) : bounds.top);
   const { left, top } = clampFixedRect({
@@ -141,7 +141,10 @@ export function showUnitMenu(e, unit, { onRefresh } = {}) {
   menu.querySelector("button")?.focus();
 
   menu.onkeydown = (ev) => {
-    const buttons = [...menu.querySelectorAll("button:not(:disabled)")];
+    const buttons = [...menu.querySelectorAll("button:not(:disabled)")].filter((b) => (
+      b.offsetParent !== null && !b.closest?.("[hidden]")
+    ));
+    if (!buttons.length) return;
     const idx = buttons.indexOf(document.activeElement);
     if (["ArrowDown", "ArrowUp", "Home", "End"].includes(ev.key)) {
       ev.preventDefault();

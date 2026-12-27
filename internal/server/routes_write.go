@@ -51,11 +51,12 @@ func (a *App) handleDone(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleTeach(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Kind   string `json:"kind"`
-		Source string `json:"source"`
-		Value  string `json:"value"`
-		Label  string `json:"label"`
-		Undo   bool   `json:"undo"`
+		Kind    string `json:"kind"`
+		Source  string `json:"source"`
+		Account string `json:"account"`
+		Value   string `json:"value"`
+		Label   string `json:"label"`
+		Undo    bool   `json:"undo"`
 	}
 	if err := readJSONBody(w, r, &body, MaxBodyBytes); err != nil || body.Kind == "" || body.Value == "" {
 		writeJSON(w, r, http.StatusBadRequest, map[string]string{"error": "kind and value required"})
@@ -85,7 +86,7 @@ func (a *App) handleTeach(w http.ResponseWriter, r *http.Request) {
 		}
 		if policy != "" {
 			_, _ = ihsync.ApplyBatch(ctx, a.Store, policy, []ihsync.ChatRef{
-				{Source: body.Source, Channel: body.Value, ChannelName: body.Label},
+				{Source: body.Source, Account: body.Account, Channel: body.Value, ChannelName: body.Label},
 			})
 		}
 	}
@@ -337,6 +338,18 @@ func (a *App) handleChannelsRefresh(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
+	if res == nil {
+		res = map[string]any{}
+	}
+	var updated int64
+	for _, v := range res {
+		if m, ok := v.(map[string]any); ok {
+			if n, ok := anyInt64(m["refreshed"]); ok {
+				updated += n
+			}
+		}
+	}
+	res["updated"] = updated
 	a.invalidate()
 	writeJSON(w, r, http.StatusOK, res)
 }
@@ -456,17 +469,29 @@ func (a *App) handleSchedulesPost(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleOrganizeNow(w http.ResponseWriter, r *http.Request) {
 	var body struct {
+		Source  string `json:"source"`
+		Account string `json:"account"`
 		Channel string `json:"channel"`
 	}
 	_ = readJSONBody(w, r, &body, MaxBodyBytes)
 	ctx := r.Context()
 	// Force-close requested open watch segments before running rule + AI organizers.
 	_ = a.Store.DB().WriteTx(ctx, func(q sqlitedb.Querier) error {
-		if body.Channel != "" {
-			_, err := q.ExecContext(ctx, "UPDATE segments SET closed=1 WHERE closed=0 AND policy='watch' AND channel=?", body.Channel)
-			return err
+		where := []string{"closed=0", "policy='watch'"}
+		var args []any
+		if body.Source != "" {
+			where = append(where, "source=?")
+			args = append(args, body.Source)
 		}
-		_, err := q.ExecContext(ctx, "UPDATE segments SET closed=1 WHERE closed=0 AND policy='watch'")
+		if body.Account != "" {
+			where = append(where, "account=?")
+			args = append(args, body.Account)
+		}
+		if body.Channel != "" {
+			where = append(where, "channel=?")
+			args = append(args, body.Channel)
+		}
+		_, err := q.ExecContext(ctx, "UPDATE segments SET closed=1 WHERE "+strings.Join(where, " AND "), args...)
 		return err
 	})
 	rules, err := a.Organize.RunRuleOrganizer(ctx)

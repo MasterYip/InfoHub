@@ -31,15 +31,46 @@ const SORT_OPTIONS = [
 const PAGE_SIZES = [20, 30, 50, 100, 200, 400];
 
 let openPopover = null;
-let openTrigger = null;
+let openPanelId = null;
+let openResizeObserver = null;
 let dismissBound = false;
 
+function findLiveTrigger(panelId) {
+  if (!panelId || typeof document === "undefined") return null;
+  const nodes = document.querySelectorAll(".fp-trigger[data-filter-panel]");
+  for (const node of nodes) {
+    if (node.dataset?.filterPanel === panelId) return node;
+  }
+  return null;
+}
+
 export function closeFilterPopover() {
+  openResizeObserver?.disconnect();
+  openResizeObserver = null;
   openPopover?.remove();
   openPopover = null;
-  if (openTrigger) {
-    openTrigger.setAttribute("aria-expanded", "false");
-    openTrigger = null;
+  if (openPanelId) {
+    findLiveTrigger(openPanelId)?.setAttribute("aria-expanded", "false");
+    openPanelId = null;
+  }
+}
+
+export function refreshFilterPopoverMeta(panelId, shown, total) {
+  if (!openPopover || openPanelId !== panelId) return;
+  if (shown != null && total != null) {
+    openPopover.dataset.shown = String(shown);
+    openPopover.dataset.total = String(total);
+    let meta = openPopover.querySelector(".fp-meta");
+    if (!meta) {
+      meta = el("span", { class: "fp-meta" });
+      openPopover.querySelector(".fp-head")?.appendChild(meta);
+    }
+    meta.textContent = _t("Showing {shown} / matching {total}", { shown, total });
+  }
+  const trigger = findLiveTrigger(panelId);
+  if (trigger) {
+    trigger.setAttribute("aria-expanded", "true");
+    positionPopover(openPopover, trigger);
   }
 }
 
@@ -58,11 +89,12 @@ function bindDismiss() {
 }
 
 function positionPopover(popover, anchor) {
+  if (!popover || !anchor || !anchor.isConnected) return;
   const rect = anchor.getBoundingClientRect();
   const pw = popover.offsetWidth || 340;
   const ph = popover.offsetHeight || 380;
-  const vw = globalThis.innerWidth || 1024;
-  const vh = globalThis.innerHeight || 768;
+  const vw = document.documentElement.clientWidth || globalThis.innerWidth || 1024;
+  const vh = document.documentElement.clientHeight || globalThis.innerHeight || 768;
   const left = Math.max(8, Math.min(rect.right - pw, vw - pw - 8));
   const below = rect.bottom + 6;
   const top = below + ph > vh - 8 && rect.top - ph - 6 > 8 ? rect.top - ph - 6 : Math.max(8, Math.min(below, vh - ph - 8));
@@ -83,6 +115,7 @@ export function createFilterButton({
   total = null,
   kinds = ALL_KINDS,
   statuses = ALL_STATUSES,
+  allowDropped = true,
   showKinds = true,
   showStatuses = true,
   showScope = true,
@@ -95,6 +128,9 @@ export function createFilterButton({
   bindDismiss();
   const cfg = getPanelFilter(panelId);
   const activeCount = countActiveFilters(panelId, cfg);
+  const visibleStatuses = Array.isArray(statuses)
+    ? (allowDropped ? statuses : statuses.filter((st) => st !== "dropped"))
+    : ALL_STATUSES;
 
   const btn = el(
     "button",
@@ -103,34 +139,45 @@ export function createFilterButton({
       class: `fp-trigger${activeCount > 0 ? " has-active" : ""}`,
       title: _t("Panel filters"),
       "aria-haspopup": "dialog",
-      "aria-expanded": "false",
+      "aria-expanded": String(openPopover != null && openPanelId === panelId),
+      dataset: { filterPanel: panelId },
     },
     iconSvg(FILTER_ICON, "icon sm"),
     el("span", {}, _t("Filter")),
     activeCount > 0 ? el("span", { class: "fp-badge" }, String(activeCount)) : null,
   );
 
+  const syncTrigger = (count) => {
+    const target = findLiveTrigger(panelId) || btn;
+    target.classList.toggle("has-active", count > 0);
+    const oldBadge = target.querySelector(".fp-badge");
+    if (count > 0) {
+      if (oldBadge) oldBadge.textContent = String(count);
+      else target.appendChild(el("span", { class: "fp-badge" }, String(count)));
+    } else {
+      oldBadge?.remove();
+    }
+    return target;
+  };
+
   const open = () => {
-    if (openTrigger === btn) {
+    if (openPopover && openPanelId === panelId) {
       closeFilterPopover();
       return;
     }
     closeFilterPopover();
     const pop = el("div", { class: "fp-popover", role: "dialog", "aria-label": title });
+    if (shown != null && total != null) {
+      pop.dataset.shown = String(shown);
+      pop.dataset.total = String(total);
+    }
     let draft = getPanelFilter(panelId);
 
     const commit = (patch) => {
       draft = setPanelFilter(panelId, patch);
-      const nextCount = countActiveFilters(panelId, draft);
-      btn.classList.toggle("has-active", nextCount > 0);
-      const oldBadge = btn.querySelector(".fp-badge");
-      if (nextCount > 0) {
-        if (oldBadge) oldBadge.textContent = String(nextCount);
-        else btn.appendChild(el("span", { class: "fp-badge" }, String(nextCount)));
-      } else {
-        oldBadge?.remove();
-      }
+      const target = syncTrigger(countActiveFilters(panelId, draft));
       paint();
+      positionPopover(pop, target);
       onChange?.(draft);
     };
 
@@ -172,7 +219,8 @@ export function createFilterButton({
             class: `chip${isCustom ? " on" : ""}`,
             onclick: () => {
               customBox.hidden = !customBox.hidden;
-              if (openPopover && openTrigger) positionPopover(openPopover, openTrigger);
+              const trigger = findLiveTrigger(panelId);
+              if (openPopover && trigger) positionPopover(openPopover, trigger);
             },
           }, _t("Custom")),
         ),
@@ -182,8 +230,10 @@ export function createFilterButton({
 
     const paint = () => {
       const sections = [];
-      const countText = shown != null && total != null
-        ? _t("Showing {shown} / matching {total}", { shown, total })
+      const curShown = pop.dataset.shown ?? shown;
+      const curTotal = pop.dataset.total ?? total;
+      const countText = curShown != null && curTotal != null
+        ? _t("Showing {shown} / matching {total}", { shown: curShown, total: curTotal })
         : "";
       sections.push(
         el("div", { class: "fp-head" }, el("span", { class: "fp-title" }, title), countText ? el("span", { class: "fp-meta" }, countText) : null),
@@ -253,7 +303,7 @@ export function createFilterButton({
         );
       }
 
-      if (showStatuses && statuses.length) {
+      if (showStatuses && visibleStatuses.length) {
         sections.push(
           el(
             "div",
@@ -262,7 +312,7 @@ export function createFilterButton({
             el(
               "div",
               { class: "fp-row" },
-              ...statuses.map((st) => {
+              ...visibleStatuses.map((st) => {
                 const on = draft.statuses.includes(st);
                 return el("button", {
                   type: "button",
@@ -348,10 +398,9 @@ export function createFilterButton({
             class: "btn ghost sm",
             onclick: () => {
               draft = resetPanelFilter(panelId);
-              const nextCount = countActiveFilters(panelId, draft);
-              btn.classList.toggle("has-active", nextCount > 0);
-              btn.querySelector(".fp-badge")?.remove();
+              const target = syncTrigger(countActiveFilters(panelId, draft));
               paint();
+              positionPopover(pop, target);
               onChange?.(draft);
             },
           }, _t("Reset")),
@@ -364,10 +413,19 @@ export function createFilterButton({
 
     paint();
     document.body.appendChild(pop);
-    positionPopover(pop, btn);
+    const liveTrigger = findLiveTrigger(panelId) || btn;
+    positionPopover(pop, liveTrigger);
     openPopover = pop;
-    openTrigger = btn;
-    btn.setAttribute("aria-expanded", "true");
+    openPanelId = panelId;
+    liveTrigger.setAttribute("aria-expanded", "true");
+    if (typeof ResizeObserver === "function") {
+      openResizeObserver = new ResizeObserver(() => {
+        if (!openPopover || openPopover !== pop) return;
+        const trigger = findLiveTrigger(panelId);
+        if (trigger) positionPopover(pop, trigger);
+      });
+      openResizeObserver.observe(pop);
+    }
   };
 
   btn.addEventListener("click", (e) => {

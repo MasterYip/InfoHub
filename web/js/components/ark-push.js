@@ -23,15 +23,15 @@ export function arkState(unit) {
   paint();
   const refresh = el("button", {
     type: "button",
-    class: "b",
+    class: "btn ghost sm",
     title: _t("Refresh ARK status"),
     "aria-label": _t("Refresh ARK status"),
-    style: "margin-left:6px;padding:0 7px;height:22px",
+    style: "margin-left:6px",
     onclick: async () => {
       refresh.disabled = true;
       try {
         const res = await api("/api/ark/status", { unit_id: unit.id });
-        if (!res || res.error) throw new Error(res?.error ? arkError(res.error) : "no response");
+        if (!res || res.error) throw new Error(res?.error ? arkError(res.error) : _t("no response"));
         unit.ark = { ...unit.ark, ...res.push };
         paint();
       } catch (err) {
@@ -83,7 +83,7 @@ export function arkMenuItem(menu, unit, { onLayoutChange } = {}) {
     onLayoutChange?.();
     try {
       const result = await api("/api/ark/push", { unit_id: unit.id, note: input.value.trim() });
-      if (!result || result.error) throw new Error(result?.error ? arkError(result.error) : "no response");
+      if (!result || result.error) throw new Error(result?.error ? arkError(result.error) : _t("no response"));
       unit.ark = result.push;
       if (!(unit.tags || []).includes("ark:pushed")) unit.tags = [...(unit.tags || []), "ark:pushed"];
       note.replaceChildren(
