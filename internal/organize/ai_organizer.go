@@ -196,9 +196,9 @@ func (s *Service) BuildPromptInput(ctx context.Context, segmentID int64, maxMess
 	}
 	payload := map[string]any{
 		"chat": map[string]any{
-			"name":           seg.ChannelName,
-			"source":         src,
-			"policy":         seg.Policy,
+			"name":   seg.ChannelName,
+			"source": src,
+			"policy": seg.Policy,
 		},
 		"now":            time.Now().In(loc).Format("2006-01-02T15:04-07:00"),
 		"owner_names":    s.meNames(),

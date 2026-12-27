@@ -151,31 +151,56 @@ pub fn parse_http_status_ok(response: &str) -> bool {
     proto.starts_with("HTTP/1.") && code == "200"
 }
 
-/// Send one lightweight HTTP request to the loopback server and return whether it answered 200.
-pub fn loopback_request_ok(method: &str, port: u16, path: &str, timeout: Duration) -> bool {
+/// Send one lightweight HTTP request to the loopback server and return the raw UTF-8 response prefix.
+fn loopback_request_raw(method: &str, port: u16, path: &str, timeout: Duration) -> Option<String> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let mut stream = match TcpStream::connect_timeout(&addr, timeout) {
-        Ok(s) => s,
-        Err(_) => return false,
-    };
+    let mut stream = TcpStream::connect_timeout(&addr, timeout).ok()?;
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
     let req = format!(
         "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
     );
     if stream.write_all(req.as_bytes()).is_err() {
-        return false;
+        return None;
     }
-    let mut buf = [0u8; 512];
+    let mut buf = [0u8; 1024];
     match stream.read(&mut buf) {
-        Ok(n) if n > 0 => parse_http_status_ok(&String::from_utf8_lossy(&buf[..n])),
-        _ => false,
+        Ok(n) if n > 0 => Some(String::from_utf8_lossy(&buf[..n]).into_owned()),
+        _ => None,
     }
+}
+
+/// Send one lightweight HTTP request to the loopback server and return whether it answered 200.
+pub fn loopback_request_ok(method: &str, port: u16, path: &str, timeout: Duration) -> bool {
+    loopback_request_raw(method, port, path, timeout)
+        .map(|resp| parse_http_status_ok(&resp))
+        .unwrap_or(false)
 }
 
 /// Probe `http://127.0.0.1:<port>/api/health` once.
 pub fn check_health_once(port: u16, timeout: Duration) -> bool {
     loopback_request_ok("GET", port, "/api/health", timeout)
+}
+
+/// Return true iff `127.0.0.1:<port>/api/health` responds 200 with an InfoHub payload.
+pub fn check_infohub_health_once(port: u16, timeout: Duration) -> bool {
+    loopback_request_raw("GET", port, "/api/health", timeout)
+        .map(|resp| parse_http_status_ok(&resp) && resp.contains("\"infohub\""))
+        .unwrap_or(false)
+}
+
+/// Choose a loopback port: prefer `preferred` if already serving InfoHub (`attach=true`)
+/// or currently free (`attach=false`), otherwise allocate an ephemeral port.
+pub fn select_port(preferred: u16) -> (u16, bool) {
+    if preferred > 0 {
+        if check_infohub_health_once(preferred, Duration::from_millis(250)) {
+            return (preferred, true);
+        }
+        if TcpListener::bind(("127.0.0.1", preferred)).is_ok() {
+            return (preferred, false);
+        }
+    }
+    (pick_free_port().unwrap_or(preferred), false)
 }
 
 impl Sidecar {
@@ -384,5 +409,30 @@ mod tests {
     fn check_health_once_returns_false_on_closed_port() {
         let port = pick_free_port().expect("pick unused port");
         assert!(!check_health_once(port, Duration::from_millis(100)));
+    }
+
+    #[test]
+    fn select_port_attaches_to_live_infohub_and_avoids_busy_other() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind mock server");
+        let port = listener.local_addr().expect("local addr").port();
+        let handle = thread::spawn(move || {
+            if let Ok((mut sock, _)) = listener.accept() {
+                let mut buf = [0u8; 512];
+                let _ = sock.read(&mut buf);
+                let _ = sock.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"ok\":true,\"app\":\"infohub\"}",
+                );
+            }
+        });
+        assert_eq!(select_port(port), (port, true));
+        let _ = handle.join();
+
+        let busy = TcpListener::bind(("127.0.0.1", 0)).expect("bind busy port");
+        let busy_port = busy.local_addr().expect("local addr").port();
+        let (picked, attach) = select_port(busy_port);
+        assert!(!attach);
+        assert_ne!(picked, busy_port);
+        assert!(picked > 0);
+        drop(busy);
     }
 }

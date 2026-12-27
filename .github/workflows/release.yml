@@ -83,6 +83,31 @@ jobs:
           cargo check
           cargo clippy
           cargo test --lib
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: runner.os == 'Windows'
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Build Windows NSIS installer & standalone executable
+        if: runner.os == 'Windows'
+        working-directory: desktop/src-tauri
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          npx --yes @tauri-apps/cli@2 build --bundles nsis
+          New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
+          Copy-Item -Force "target/release/infohub-desktop.exe" "dist-windows/infohub-desktop.exe"
+          Copy-Item -Force "target/release/bundle/nsis/*-setup.exe" "dist-windows/"
+          Get-ChildItem "dist-windows/*.exe" | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($_.Name)"
+          } | Set-Content -Encoding utf8 "dist-windows/SHA256SUMS-desktop-windows.txt"
+          Get-Content "dist-windows/SHA256SUMS-desktop-windows.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os == 'Windows'
+        with:
+          name: infohub-desktop-windows
+          path: desktop/src-tauri/dist-windows/*
+          if-no-files-found: error
 
   publish-release:
     name: Publish draft GitHub Release

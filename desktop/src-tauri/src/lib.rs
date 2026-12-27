@@ -21,18 +21,24 @@ pub struct AppState {
     pub quitting: AtomicBool,
 }
 
-fn resolve_port() -> u16 {
+const DEFAULT_PORT: u16 = 8765;
+
+fn resolve_port() -> (u16, bool) {
     if let Ok(raw) = std::env::var("INFOHUB_PORT") {
         if let Ok(port) = raw.trim().parse::<u16>() {
             if port > 0 {
-                return port;
+                let attach = sidecar::check_infohub_health_once(
+                    port,
+                    std::time::Duration::from_millis(250),
+                );
+                return (port, attach);
             }
         }
     }
-    sidecar::pick_free_port().unwrap_or(8765)
+    sidecar::select_port(DEFAULT_PORT)
 }
 
-fn resolve_config_path() -> Option<PathBuf> {
+fn resolve_config_path(exe_dir: Option<&std::path::Path>) -> Option<PathBuf> {
     if let Ok(raw) = std::env::var("INFOHUB_CONFIG") {
         let trimmed = raw.trim();
         if !trimmed.is_empty() {
@@ -42,21 +48,35 @@ fn resolve_config_path() -> Option<PathBuf> {
             }
         }
     }
-    let default_cfg = PathBuf::from("config/hub.local.yaml");
-    if default_cfg.is_file() {
-        Some(default_cfg)
-    } else {
-        None
+    let cwd_cfg = PathBuf::from("config/hub.local.yaml");
+    if cwd_cfg.is_file() {
+        return Some(cwd_cfg);
     }
+    if let Some(dir) = exe_dir {
+        let same_dir = dir.join("config").join("hub.local.yaml");
+        if same_dir.is_file() {
+            return Some(same_dir);
+        }
+        if let Some(parent) = dir.parent() {
+            let parent_cfg = parent.join("config").join("hub.local.yaml");
+            if parent_cfg.is_file() {
+                return Some(parent_cfg);
+            }
+        }
+    }
+    None
 }
 
-fn start_sidecar_if_available(port: u16) -> Option<Sidecar> {
+fn start_sidecar_if_available(port: u16, attach_existing: bool) -> Option<Sidecar> {
+    if attach_existing {
+        return None;
+    }
     let explicit = std::env::var_os("INFOHUB_BIN").map(PathBuf::from);
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(PathBuf::from));
     let binary = sidecar::resolve_binary(explicit.as_deref(), exe_dir.as_deref())?;
-    let cfg = SidecarConfig::new(binary, resolve_config_path(), port);
+    let cfg = SidecarConfig::new(binary, resolve_config_path(exe_dir.as_deref()), port);
     match Sidecar::spawn_and_wait(&cfg) {
         Ok(handle) => Some(handle),
         Err(err) => {
@@ -79,9 +99,9 @@ fn stop_sidecar(app: &tauri::AppHandle) {
 
 /// Build and run the InfoHub desktop application.
 pub fn run() {
-    let port = resolve_port();
+    let (port, attach_existing) = resolve_port();
     let start_hidden = std::env::args().any(|a| a == "--hidden");
-    let spawned = start_sidecar_if_available(port);
+    let spawned = start_sidecar_if_available(port, attach_existing);
 
     let app_state = AppState {
         sidecar: Mutex::new(spawned),
