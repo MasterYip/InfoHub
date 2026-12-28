@@ -125,8 +125,8 @@ func (a *App) buildHandler() http.Handler {
 }
 
 func hasBearerHeader(r *http.Request) bool {
-	hdr := strings.TrimSpace(r.Header.Get("Authorization"))
-	return len(hdr) >= 7 && strings.EqualFold(hdr[:7], "bearer ")
+	fields := strings.Fields(strings.TrimSpace(r.Header.Get("Authorization")))
+	return len(fields) > 0 && strings.EqualFold(fields[0], "bearer")
 }
 
 func (a *App) requireAuthScope(scope string, next http.Handler, isAPI bool) http.Handler {

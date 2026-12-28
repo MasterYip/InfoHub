@@ -13,6 +13,7 @@ import (
 	"infohub/go/internal/backup"
 	"infohub/go/internal/config"
 	"infohub/go/internal/organize"
+	"infohub/go/internal/platform/clock"
 	"infohub/go/internal/sqlitedb"
 	ihsync "infohub/go/internal/sync"
 )
@@ -268,9 +269,46 @@ func queryMap(r *http.Request) map[string]string {
 	return m
 }
 
+func (a *App) filterLocation() *time.Location {
+	tz := 8
+	if a.Cfg != nil {
+		tz = a.Cfg.TimezoneOffsetHours()
+	}
+	return clock.FixedLocation(tz)
+}
+
+var unitFilterQueryKeys = []string{
+	"tags",
+	"kind",
+	"status",
+	"statuses",
+	"q",
+	"due_days",
+	"since",
+	"until",
+	"activity_since",
+	"activity_until",
+	"due_since",
+	"due_until",
+	"include_overdue",
+	"include_undated",
+	"mine",
+	"roots",
+	"unscheduled",
+}
+
+func hasUnitFilterParams(qs map[string]string) bool {
+	for _, k := range unitFilterQueryKeys {
+		if qs[k] != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *App) handleUnitsGet(w http.ResponseWriter, r *http.Request) {
 	qs := queryMap(r)
-	f := organize.BuildUnitFilter(qs, time.Now().Unix())
+	f := organize.BuildUnitFilterInLocation(qs, time.Now().Unix(), a.filterLocation())
 	if qs["page"] == "1" {
 		writeCachedJSON(a, w, r, func() (any, error) {
 			return a.Organize.QueryPage(r.Context(), f)
@@ -288,7 +326,7 @@ func (a *App) handleUnitsGet(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleGraph(w http.ResponseWriter, r *http.Request) {
 	qs := queryMap(r)
-	f := organize.BuildUnitFilter(qs, time.Now().Unix())
+	f := organize.BuildUnitFilterInLocation(qs, time.Now().Unix(), a.filterLocation())
 	withCtx := qs["context"] == "1" || strings.EqualFold(qs["context"], "true")
 	writeCachedJSON(a, w, r, func() (any, error) {
 		return a.Organize.Graph(r.Context(), f, withCtx)
@@ -334,8 +372,9 @@ func (a *App) handleTags(w http.ResponseWriter, r *http.Request) {
 	limit := clampInt(qs.Get("limit"), 300, 1, 1000)
 	prefix := qs.Get("prefix")
 	var filter *organize.UnitFilter
-	if qs.Get("tags") != "" || qs.Get("kind") != "" || qs.Get("status") != "" || qs.Get("q") != "" {
-		f := organize.BuildUnitFilter(queryMap(r), time.Now().Unix())
+	qm := queryMap(r)
+	if hasUnitFilterParams(qm) {
+		f := organize.BuildUnitFilterInLocation(qm, time.Now().Unix(), a.filterLocation())
 		filter = &f
 	}
 	writeCachedJSON(a, w, r, func() (any, error) {

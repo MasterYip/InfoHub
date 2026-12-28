@@ -247,23 +247,26 @@ type UnitDetail struct {
 
 // UnitFilter defines the shared D-0887 filter contract for List, Graph, Gantt, and TagCounts.
 type UnitFilter struct {
-	Tags        []string
-	Kinds       []string
-	Status      string   // empty => status != 'dropped'; "all" => all statuses; else single status
-	Statuses    []string // optional multi-select OR; overrides Status when non-empty
-	Q           string
-	Days        *float64 // optional activity window in days
-	DueDays     *float64 // optional due/start window in days (independent of Days)
-	Since       *int64   // custom activity window start (epoch seconds)
-	Until       *int64   // custom activity window end (epoch seconds)
-	DueBefore   *int64   // inclusive upper bound on coalesce(due_at, start_at)
-	DueAfter    *int64   // inclusive lower bound on coalesce(due_at, start_at)
-	Roots       bool
-	Mine        *bool // nil or false => all; true => for_me only
-	Unscheduled bool
-	Order       string // activity | oldest | due | created | title | messages | children | descendants
-	Limit       int    // default 400, max 1000 (<0 means unlimited)
-	Offset      int
+	Tags           []string
+	Kinds          []string
+	Status         string   // empty => status != 'dropped'; "all" => all statuses; else single status
+	Statuses       []string // optional multi-select OR; overrides Status when non-empty
+	Q              string
+	Days           *float64 // optional activity window in days
+	DueDays        *float64 // optional due/start window in days (independent of Days)
+	Since          *int64   // custom activity window start (epoch seconds)
+	Until          *int64   // custom activity window end (epoch seconds)
+	DueBefore      *int64   // inclusive upper bound on coalesce(due_at, start_at)
+	DueAfter       *int64   // inclusive lower bound on coalesce(due_at, start_at)
+	IncludeOverdue *bool    // nil => legacy default; false => exclude open overdue; true => keep/rescue open overdue across due window
+	IncludeUndated *bool    // nil or true => keep undated; false => exclude items without due/start timestamp
+	Roots          bool
+	Mine           *bool // nil or false => all; true => for_me only
+	Unscheduled    bool
+	Order          string // activity | oldest | due | created | title | messages | children | descendants
+	Limit          int    // default 400, max 1000 (<0 means unlimited)
+	Offset         int
+	Now            int64 // optional reference epoch seconds for deterministic overdue/window checks (0 => time.Now().Unix())
 }
 
 // UnitPage is a paginated unit list response with pre-limit totals.

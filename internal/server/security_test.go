@@ -245,6 +245,39 @@ func TestInvalidAndScopedBearerWhenAuthOptional(t *testing.T) {
 		t.Fatalf("invalid bearer in optional-auth mode: expected 401, got %d", badResp.StatusCode)
 	}
 
+	// Malformed Bearer headers must also return 401 instead of falling back to anonymous local.
+	for _, hdr := range []string{"Bearer", "Bearer   ", "Bearer\tinvalid", "bearer bad extra"} {
+		req, err := http.NewRequest(http.MethodPost, ts.URL+"/api/units", strings.NewReader(`{"kind":"todo","title":"x"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", hdr)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("malformed Authorization %q in optional-auth mode: expected 401, got %d", hdr, resp.StatusCode)
+		}
+	}
+
+	// Non-Bearer scheme must not be rejected as an invalid Bearer token in optional-auth mode.
+	basicReq, err := http.NewRequest(http.MethodGet, ts.URL+"/api/today", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	basicReq.Header.Set("Authorization", "Basic dXNlcjpwYXNz")
+	basicResp, err := http.DefaultClient.Do(basicReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	basicResp.Body.Close()
+	if basicResp.StatusCode != http.StatusOK {
+		t.Fatalf("Basic auth header on optional-auth /api/today: expected 200, got %d", basicResp.StatusCode)
+	}
+
 	// Read-only Bearer must still receive 403 on write routes even when auth is optional.
 	assertScopeForbidden(t, doBearer(t, http.MethodPost, ts.URL+"/api/units", readTok, `{"kind":"todo","title":"x"}`), "optional-auth read POST /api/units", "write")
 }

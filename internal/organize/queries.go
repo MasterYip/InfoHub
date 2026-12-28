@@ -13,10 +13,18 @@ import (
 	"infohub/go/internal/sqlitedb"
 )
 
-// BuildUnitFilter parses HTTP query parameters into the shared D-0887 UnitFilter.
+// BuildUnitFilter parses HTTP query parameters into the shared D-0887 UnitFilter using UTC for date-only bounds.
 func BuildUnitFilter(qs map[string]string, now int64) UnitFilter {
+	return BuildUnitFilterInLocation(qs, now, time.UTC)
+}
+
+// BuildUnitFilterInLocation parses HTTP query parameters into UnitFilter, interpreting naive date bounds in loc.
+func BuildUnitFilterInLocation(qs map[string]string, now int64, loc *time.Location) UnitFilter {
 	if now <= 0 {
 		now = time.Now().Unix()
+	}
+	if loc == nil {
+		loc = time.UTC
 	}
 	f := UnitFilter{
 		Order:       qs["order"],
@@ -24,6 +32,7 @@ func BuildUnitFilter(qs map[string]string, now int64) UnitFilter {
 		Roots:       qs["roots"] == "1",
 		Unscheduled: qs["unscheduled"] == "1",
 		Limit:       400,
+		Now:         now,
 	}
 	if f.Order == "" {
 		f.Order = "activity"
@@ -74,6 +83,16 @@ func BuildUnitFilter(qs map[string]string, now int64) UnitFilter {
 			f.Until = &v
 		}
 	}
+	if f.Since == nil {
+		f.Since = parseDateOrEpoch(qs["activity_since"], loc, false)
+	}
+	if f.Until == nil {
+		f.Until = parseDateOrEpoch(qs["activity_until"], loc, true)
+	}
+	f.DueAfter = parseDateOrEpoch(qs["due_since"], loc, false)
+	f.DueBefore = parseDateOrEpoch(qs["due_until"], loc, true)
+	f.IncludeOverdue = parseOptBool(qs["include_overdue"])
+	f.IncludeUndated = parseOptBool(qs["include_undated"])
 	if raw := qs["mine"]; raw == "1" || strings.EqualFold(raw, "true") {
 		t := true
 		f.Mine = &t
@@ -109,6 +128,40 @@ func splitCSVUnique(raw string) []string {
 	return out
 }
 
+func parseDateOrEpoch(raw string, loc *time.Location, endOfDay bool) *int64 {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil
+	}
+	if v, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return &v
+	}
+	if loc == nil {
+		loc = time.UTC
+	}
+	if t, err := time.ParseInLocation("2006-01-02", s, loc); err == nil {
+		if endOfDay {
+			t = time.Date(t.Year(), t.Month(), t.Day(), 23, 59, 59, 0, loc)
+		}
+		v := t.Unix()
+		return &v
+	}
+	return ISOToEpoch(s, loc)
+}
+
+func parseOptBool(raw string) *bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true":
+		v := true
+		return &v
+	case "0", "false":
+		v := false
+		return &v
+	default:
+		return nil
+	}
+}
+
 func resolveFilterWindows(f *UnitFilter, now int64) {
 	if f.Days != nil && *f.Days > 0 && f.Since == nil && f.Until == nil {
 		s := now - int64(*f.Days*86400)
@@ -116,7 +169,7 @@ func resolveFilterWindows(f *UnitFilter, now int64) {
 		f.Since = &s
 		f.Until = &u
 	}
-	if f.DueDays != nil && *f.DueDays > 0 && f.DueBefore == nil {
+	if f.DueDays != nil && *f.DueDays > 0 && f.DueBefore == nil && f.DueAfter == nil {
 		b := now + int64(*f.DueDays*86400)
 		f.DueBefore = &b
 	}
@@ -128,7 +181,10 @@ func (s *Service) QueryRows(ctx context.Context, f UnitFilter) ([]*UnitRec, *Sna
 	if err != nil {
 		return nil, nil, err
 	}
-	now := time.Now().Unix()
+	now := f.Now
+	if now <= 0 {
+		now = time.Now().Unix()
+	}
 	resolveFilterWindows(&f, now)
 	return filterSnapshot(snap, f), snap, nil
 }
@@ -149,7 +205,10 @@ func (s *Service) Query(ctx context.Context, f UnitFilter) ([]UnitView, error) {
 
 // QueryPage returns a paginated slice with exact pre-limit total and has_more flag.
 func (s *Service) QueryPage(ctx context.Context, f UnitFilter) (UnitPage, error) {
-	now := time.Now().Unix()
+	now := f.Now
+	if now <= 0 {
+		now = time.Now().Unix()
+	}
 	resolveFilterWindows(&f, now)
 	rows, snap, err := s.QueryRows(ctx, f)
 	if err != nil {
@@ -245,6 +304,10 @@ func filterSnapshot(snap *Snapshot, f UnitFilter) []*UnitRec {
 
 	terms := strings.Fields(strings.ToLower(f.Q))
 	requireMine := f.Mine != nil && *f.Mine
+	now := f.Now
+	if now <= 0 {
+		now = time.Now().Unix()
+	}
 
 	matched := make([]*UnitRec, 0, min(len(snap.All), 128))
 	for _, u := range snap.All {
@@ -263,15 +326,23 @@ func filterSnapshot(snap *Snapshot, f UnitFilter) []*UnitRec {
 		if f.Unscheduled && u.StartAt != nil {
 			continue
 		}
-		if f.DueBefore != nil {
-			d := u.EffectiveDue()
-			if d == nil || *d > *f.DueBefore {
+		d := u.EffectiveDue()
+		hasDue := d != nil && *d != 0
+		isOverdue := hasDue && *d < now && u.Status == "open"
+		if f.IncludeOverdue != nil && !*f.IncludeOverdue && isOverdue {
+			continue
+		}
+		if f.IncludeUndated != nil && !*f.IncludeUndated && !hasDue {
+			continue
+		}
+		rescueOverdue := f.IncludeOverdue != nil && *f.IncludeOverdue && isOverdue
+		if f.DueBefore != nil && !rescueOverdue {
+			if !hasDue || *d > *f.DueBefore {
 				continue
 			}
 		}
-		if f.DueAfter != nil {
-			d := u.EffectiveDue()
-			if d == nil || *d < *f.DueAfter {
+		if f.DueAfter != nil && !rescueOverdue {
+			if !hasDue || *d < *f.DueAfter {
 				continue
 			}
 		}
@@ -573,6 +644,9 @@ func (s *Service) TagCounts(ctx context.Context, days *float64, prefix string, f
 		return nil, err
 	}
 	now := time.Now().Unix()
+	if filter != nil && filter.Now > 0 {
+		now = filter.Now
+	}
 	var pool []*UnitRec
 	if filter != nil {
 		f := *filter
@@ -623,7 +697,10 @@ func (s *Service) TagCounts(ctx context.Context, days *float64, prefix string, f
 
 // Graph builds a strict matching graph or optional 1-hop context graph from *Snapshot.
 func (s *Service) Graph(ctx context.Context, f UnitFilter, withContext bool) (GraphResult, error) {
-	now := time.Now().Unix()
+	now := f.Now
+	if now <= 0 {
+		now = time.Now().Unix()
+	}
 	resolveFilterWindows(&f, now)
 	rows, snap, err := s.QueryRows(ctx, f)
 	if err != nil {

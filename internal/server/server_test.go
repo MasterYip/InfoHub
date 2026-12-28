@@ -19,6 +19,7 @@ import (
 
 	"infohub/go/internal/auth"
 	"infohub/go/internal/config"
+	"infohub/go/internal/organize"
 	"infohub/go/internal/sqlitedb"
 	"infohub/go/internal/store"
 	ihsync "infohub/go/internal/sync"
@@ -494,4 +495,100 @@ sources:
 	if out2["updated"] != float64(0) {
 		t.Fatalf("other source refresh updated = %v, want 0", out2["updated"])
 	}
+}
+
+func TestTagsFilterParityAndMultiStatus(t *testing.T) {
+	app, ts, _ := newTestApp(t, "")
+	ctx := context.Background()
+	loc := app.filterLocation()
+	now := time.Now().In(loc)
+	fmtDate := func(d int) string { return now.AddDate(0, 0, d).Format("2006-01-02") }
+	duePtr := func(d int) *int64 {
+		dt := now.AddDate(0, 0, d)
+		v := time.Date(dt.Year(), dt.Month(), dt.Day(), 12, 0, 0, 0, loc).Unix()
+		return &v
+	}
+
+	mustCreate := func(title, status string, due *int64, tags []string, forMe bool) {
+		if _, err := app.Organize.CreateUnit(ctx, organize.CreateUnitInput{
+			Kind:   "todo",
+			Title:  title,
+			Status: status,
+			DueAt:  due,
+			Tags:   tags,
+			ForMe:  forMe,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustCreate("open-due", "open", duePtr(2), []string{"proj:alpha"}, true)
+	mustCreate("open-overdue", "open", duePtr(-5), []string{"proj:overdue"}, false)
+	mustCreate("done-undated", "done", nil, []string{"proj:beta"}, true)
+	mustCreate("dropped-item", "dropped", nil, []string{"proj:gamma"}, false)
+	app.invalidate()
+
+	getTags := func(qs string) []string {
+		resp, err := http.Get(ts.URL + "/api/tags" + qs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			b, _ := io.ReadAll(resp.Body)
+			t.Fatalf("GET /api/tags%s status=%d body=%s", qs, resp.StatusCode, b)
+		}
+		var items []struct {
+			Tag string `json:"tag"`
+			N   int    `json:"n"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&items); err != nil {
+			t.Fatal(err)
+		}
+		out := make([]string, 0, len(items))
+		for _, it := range items {
+			out = append(out, it.Tag)
+		}
+		return out
+	}
+
+	multi := getTags("?prefix=proj:&statuses=open,done")
+	wantMulti := []string{"proj:alpha", "proj:beta", "proj:overdue"}
+	for _, w := range wantMulti {
+		if !containsString(multi, w) {
+			t.Fatalf("statuses=open,done missing %q in %v", w, multi)
+		}
+	}
+	if containsString(multi, "proj:gamma") {
+		t.Fatalf("statuses=open,done should exclude dropped tag proj:gamma: %v", multi)
+	}
+
+	mine := getTags("?prefix=proj:&mine=1&include_undated=0")
+	if len(mine) != 1 || mine[0] != "proj:alpha" {
+		t.Fatalf("mine=1&include_undated=0 got %v, want [proj:alpha]", mine)
+	}
+
+	noOverdue := getTags("?prefix=proj:&due_since=" + fmtDate(1) + "&due_until=" + fmtDate(4) + "&include_overdue=0")
+	if len(noOverdue) != 1 || noOverdue[0] != "proj:alpha" {
+		t.Fatalf("due window include_overdue=0 got %v, want [proj:alpha]", noOverdue)
+	}
+
+	withOverdue := getTags("?prefix=proj:&due_since=" + fmtDate(1) + "&due_until=" + fmtDate(4) + "&include_overdue=1")
+	if !containsString(withOverdue, "proj:alpha") || !containsString(withOverdue, "proj:overdue") {
+		t.Fatalf("due window include_overdue=1 got %v, want proj:alpha & proj:overdue", withOverdue)
+	}
+
+	// Parameterless /api/tags still returns all tags including dropped.
+	all := getTags("?prefix=proj:")
+	if !containsString(all, "proj:gamma") {
+		t.Fatalf("unfiltered /api/tags should still include proj:gamma: %v", all)
+	}
+}
+
+func containsString(xs []string, target string) bool {
+	for _, x := range xs {
+		if x == target {
+			return true
+		}
+	}
+	return false
 }

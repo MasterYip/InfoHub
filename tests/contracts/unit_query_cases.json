@@ -5,8 +5,13 @@
       "name": "single_status_for_me_activity_days",
       "serverScope": "mine",
       "panelCfg": {
-        "kinds": ["todo", "question"],
-        "statuses": ["open"],
+        "kinds": [
+          "todo",
+          "question"
+        ],
+        "statuses": [
+          "open"
+        ],
         "scopeMode": "mine",
         "activityDays": 1,
         "activitySince": "",
@@ -32,7 +37,10 @@
       },
       "expectedFilter": {
         "tags": [],
-        "kinds": ["todo", "question"],
+        "kinds": [
+          "todo",
+          "question"
+        ],
         "status": "open",
         "statuses": [],
         "q": "",
@@ -47,7 +55,9 @@
         "unscheduled": false,
         "order": "activity",
         "limit": 30,
-        "offset": 0
+        "offset": 0,
+        "includeOverdue": true,
+        "includeUndated": true
       }
     },
     {
@@ -65,7 +75,10 @@
           "digest",
           "note"
         ],
-        "statuses": ["open", "done"],
+        "statuses": [
+          "open",
+          "done"
+        ],
         "scopeMode": "all",
         "activityDays": 7,
         "activitySince": "",
@@ -92,7 +105,10 @@
         "tags": [],
         "kinds": [],
         "status": "",
-        "statuses": ["open", "done"],
+        "statuses": [
+          "open",
+          "done"
+        ],
         "q": "",
         "days": null,
         "dueDays": 7,
@@ -105,7 +121,9 @@
         "unscheduled": false,
         "order": "due",
         "limit": 50,
-        "offset": 0
+        "offset": 0,
+        "includeOverdue": false,
+        "includeUndated": true
       }
     },
     {
@@ -113,7 +131,9 @@
       "serverScope": "mine",
       "panelCfg": {
         "kinds": [],
-        "statuses": ["open"],
+        "statuses": [
+          "open"
+        ],
         "scopeMode": "inherit",
         "activityDays": 7,
         "activitySince": "",
@@ -139,7 +159,9 @@
       },
       "expectedFilter": {
         "tags": [],
-        "kinds": ["__none__"],
+        "kinds": [
+          "__none__"
+        ],
         "status": "open",
         "statuses": [],
         "q": "",
@@ -154,15 +176,21 @@
         "unscheduled": false,
         "order": "created",
         "limit": 25,
-        "offset": 0
+        "offset": 0,
+        "includeOverdue": true,
+        "includeUndated": true
       }
     },
     {
       "name": "since_until_epoch_with_offset_and_roots",
       "serverScope": "mine",
       "panelCfg": {
-        "kinds": ["event"],
-        "statuses": ["open"],
+        "kinds": [
+          "event"
+        ],
+        "statuses": [
+          "open"
+        ],
         "scopeMode": "all",
         "activityDays": 0,
         "activitySince": "",
@@ -196,7 +224,9 @@
       },
       "expectedFilter": {
         "tags": [],
-        "kinds": ["event"],
+        "kinds": [
+          "event"
+        ],
         "status": "open",
         "statuses": [],
         "q": "",
@@ -211,15 +241,23 @@
         "unscheduled": false,
         "order": "oldest",
         "limit": 20,
-        "offset": 40
+        "offset": 40,
+        "includeOverdue": true,
+        "includeUndated": true
       }
     },
     {
       "name": "search_query_and_tags",
       "serverScope": "mine",
       "panelCfg": {
-        "kinds": ["topic", "decision"],
-        "statuses": ["open", "dropped"],
+        "kinds": [
+          "topic",
+          "decision"
+        ],
+        "statuses": [
+          "open",
+          "dropped"
+        ],
         "scopeMode": "mine",
         "activityDays": 30,
         "activitySince": "",
@@ -249,10 +287,19 @@
         "tags": "project:core,importance:high"
       },
       "expectedFilter": {
-        "tags": ["project:core", "importance:high"],
-        "kinds": ["topic", "decision"],
+        "tags": [
+          "project:core",
+          "importance:high"
+        ],
+        "kinds": [
+          "topic",
+          "decision"
+        ],
         "status": "",
-        "statuses": ["open", "dropped"],
+        "statuses": [
+          "open",
+          "dropped"
+        ],
         "q": "roadmap release",
         "days": 30,
         "dueDays": null,
@@ -265,14 +312,18 @@
         "unscheduled": false,
         "order": "title",
         "limit": 100,
-        "offset": 0
+        "offset": 0,
+        "includeOverdue": true,
+        "includeUndated": true
       }
     },
     {
       "name": "due_iso_bounds_and_unscheduled",
       "serverScope": "mine",
       "panelCfg": {
-        "kinds": ["todo"],
+        "kinds": [
+          "todo"
+        ],
         "statuses": [],
         "scopeMode": "all",
         "activityDays": 0,
@@ -302,7 +353,9 @@
       },
       "expectedFilter": {
         "tags": [],
-        "kinds": ["todo"],
+        "kinds": [
+          "todo"
+        ],
         "status": "",
         "statuses": [],
         "q": "",
@@ -310,22 +363,28 @@
         "dueDays": null,
         "since": null,
         "until": null,
-        "dueBefore": null,
-        "dueAfter": null,
+        "dueBefore": 1798761599,
+        "dueAfter": 1796083200,
         "roots": false,
         "mine": null,
         "unscheduled": true,
         "order": "messages",
         "limit": 60,
-        "offset": 0
+        "offset": 0,
+        "includeOverdue": false,
+        "includeUndated": false
       }
     },
     {
       "name": "limit_clamped_high_with_status_override",
       "serverScope": "mine",
       "panelCfg": {
-        "kinds": ["note"],
-        "statuses": ["open"],
+        "kinds": [
+          "note"
+        ],
+        "statuses": [
+          "open"
+        ],
         "scopeMode": "all",
         "activityDays": 1,
         "activitySince": "",
@@ -356,7 +415,9 @@
       },
       "expectedFilter": {
         "tags": [],
-        "kinds": ["note"],
+        "kinds": [
+          "note"
+        ],
         "status": "all",
         "statuses": [],
         "q": "",
@@ -371,15 +432,22 @@
         "unscheduled": false,
         "order": "descendants",
         "limit": 1000,
-        "offset": 10
+        "offset": 10,
+        "includeOverdue": true,
+        "includeUndated": true
       }
     },
     {
       "name": "activity_iso_bounds_and_default_order",
       "serverScope": "all",
       "panelCfg": {
-        "kinds": ["resource", "digest"],
-        "statuses": ["done"],
+        "kinds": [
+          "resource",
+          "digest"
+        ],
+        "statuses": [
+          "done"
+        ],
         "scopeMode": "inherit",
         "activityDays": 0,
         "activitySince": "2026-12-10",
@@ -405,14 +473,17 @@
       },
       "expectedFilter": {
         "tags": [],
-        "kinds": ["resource", "digest"],
+        "kinds": [
+          "resource",
+          "digest"
+        ],
         "status": "done",
         "statuses": [],
         "q": "",
         "days": null,
         "dueDays": null,
-        "since": null,
-        "until": null,
+        "since": 1796860800,
+        "until": 1797811199,
         "dueBefore": null,
         "dueAfter": null,
         "roots": false,
@@ -420,6 +491,72 @@
         "unscheduled": false,
         "order": "activity",
         "limit": 15,
+        "offset": 0,
+        "includeOverdue": true,
+        "includeUndated": true
+      }
+    },
+    {
+      "name": "activity_iso_bounds_and_overdue_enabled",
+      "serverScope": "mine",
+      "panelCfg": {
+        "kinds": [
+          "todo",
+          "decision"
+        ],
+        "statuses": [
+          "open",
+          "done"
+        ],
+        "scopeMode": "mine",
+        "activityDays": 0,
+        "activitySince": "2027-01-01",
+        "activityUntil": "2027-01-10",
+        "dueDays": 0,
+        "dueSince": "",
+        "dueUntil": "",
+        "includeOverdue": true,
+        "includeUndated": false,
+        "sort": "activity",
+        "pageSize": 50
+      },
+      "extra": {},
+      "expectedQuery": {
+        "kind": "todo,decision",
+        "statuses": "open,done",
+        "mine": "1",
+        "activity_since": "2027-01-01",
+        "activity_until": "2027-01-10",
+        "include_overdue": "1",
+        "include_undated": "0",
+        "order": "activity",
+        "limit": "50"
+      },
+      "expectedFilter": {
+        "tags": [],
+        "kinds": [
+          "todo",
+          "decision"
+        ],
+        "status": "",
+        "statuses": [
+          "open",
+          "done"
+        ],
+        "q": "",
+        "days": null,
+        "dueDays": null,
+        "since": 1798761600,
+        "until": 1799625599,
+        "dueBefore": null,
+        "dueAfter": null,
+        "includeOverdue": true,
+        "includeUndated": false,
+        "roots": false,
+        "mine": true,
+        "unscheduled": false,
+        "order": "activity",
+        "limit": 50,
         "offset": 0
       }
     }
