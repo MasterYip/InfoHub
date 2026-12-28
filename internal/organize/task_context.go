@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"infohub/go/internal/sqlitedb"
@@ -197,7 +198,8 @@ func (s *Service) SurroundingMessages(ctx context.Context, msg ContextMessage, p
 }
 
 // ContextCandidates returns up to 80 related candidate units from graph depth 2,
-// shared subject tags, and recent same-chat units.
+// shared subject tags, and recent same-chat units using live SQL so freshly
+// created or organized units are never missed due to snapshot lag.
 func (s *Service) ContextCandidates(ctx context.Context, unitID int64, msg ContextMessage, policies []string) ([]map[string]any, error) {
 	if unitID <= 0 {
 		return nil, nil
@@ -205,31 +207,56 @@ func (s *Service) ContextCandidates(ctx context.Context, unitID int64, msg Conte
 	if len(policies) == 0 {
 		policies = []string{"watch"}
 	}
-	snap, err := s.cache.Get(ctx)
-	if err != nil {
-		return nil, err
-	}
-	ids := []int64{unitID}
-	seen := map[int64]bool{unitID: true}
-	frontier := []int64{unitID}
-	for range 2 {
-		var next []int64
-		for _, uid := range frontier {
-			var neighbors []int64
-			for _, cid := range snap.Children[uid] {
-				if cu, ok := snap.Units[cid]; ok && cu.Kind != "digest" {
-					neighbors = append(neighbors, cid)
+	var result []map[string]any
+	err := s.st.DB().Read(ctx, func(q sqlitedb.Querier) error {
+		ids := []int64{unitID}
+		seen := map[int64]bool{unitID: true}
+		frontier := []int64{unitID}
+		for range 2 {
+			if len(frontier) == 0 || len(ids) >= 40 {
+				break
+			}
+			fArgs := append(sqlitedb.Args(frontier), sqlitedb.Args(frontier)...)
+			marks := sqlitedb.Marks(len(frontier))
+			linkRows, err := sqlitedb.Query(ctx, q, `
+				SELECT parent_id, child_id FROM unit_links
+				WHERE parent_id IN (`+marks+`) OR child_id IN (`+marks+`)`, fArgs...)
+			if err != nil {
+				return err
+			}
+			var next []int64
+			neighbors := make(map[int64][]int64)
+			for _, lr := range linkRows {
+				pid, cid := lr.Int("parent_id"), lr.Int("child_id")
+				neighbors[pid] = append(neighbors[pid], cid)
+				neighbors[cid] = append(neighbors[cid], pid)
+			}
+			var candIDs []int64
+			for _, uid := range frontier {
+				nlist := neighbors[uid]
+				slices.Sort(nlist)
+				for _, nid := range nlist {
+					if !seen[nid] {
+						seen[nid] = true
+						candIDs = append(candIDs, nid)
+					}
 				}
 			}
-			for _, p := range snap.Parents[uid] {
-				if pu, ok := snap.Units[p.ParentID]; ok && pu.Kind != "digest" {
-					neighbors = append(neighbors, p.ParentID)
+			if len(candIDs) > 0 {
+				uRows, err := sqlitedb.Query(ctx, q,
+					"SELECT id FROM units WHERE id IN ("+sqlitedb.Marks(len(candIDs))+") AND kind!='digest'",
+					sqlitedb.Args(candIDs)...)
+				if err != nil {
+					return err
 				}
-			}
-			slices.Sort(neighbors)
-			for _, nid := range neighbors {
-				if !seen[nid] {
-					seen[nid] = true
+				valid := make(map[int64]bool, len(uRows))
+				for _, ur := range uRows {
+					valid[ur.Int("id")] = true
+				}
+				for _, nid := range candIDs {
+					if !valid[nid] {
+						continue
+					}
 					ids = append(ids, nid)
 					next = append(next, nid)
 					if len(ids) >= 40 {
@@ -237,53 +264,39 @@ func (s *Service) ContextCandidates(ctx context.Context, unitID int64, msg Conte
 					}
 				}
 			}
-			if len(ids) >= 40 {
-				break
-			}
+			frontier = next
 		}
-		frontier = next
-		if len(ids) >= 40 {
-			break
-		}
-	}
 
-	// Shared topic/project/course tags directly from snapshot.
-	if seed, ok := snap.Units[unitID]; ok {
-		var shared []*UnitRec
-		for _, u := range snap.All {
-			if u.Kind == "digest" || seen[u.ID] {
-				continue
+		// Shared topic/project/course tags via live SQL.
+		seedTags, err := sqlitedb.Query(ctx, q, `
+			SELECT tag FROM unit_tags
+			WHERE unit_id=? AND (tag LIKE 'topic:%' OR tag LIKE 'project:%' OR tag LIKE 'course:%')`, unitID)
+		if err != nil {
+			return err
+		}
+		if len(seedTags) > 0 {
+			tags := make([]string, 0, len(seedTags))
+			for _, tr := range seedTags {
+				tags = append(tags, tr.Str("tag"))
 			}
-			match := false
-			for _, ns := range []string{"topic", "project", "course"} {
-				for _, t := range seed.TagNS[ns] {
-					if slices.Contains(u.TagNS[ns], t) {
-						match = true
-						break
-					}
-				}
-				if match {
-					break
-				}
+			tRows, err := sqlitedb.Query(ctx, q, `
+				SELECT DISTINCT u.id FROM unit_tags ut JOIN units u ON u.id=ut.unit_id
+				WHERE ut.tag IN (`+sqlitedb.Marks(len(tags))+`) AND u.kind!='digest' AND u.id!=?
+				ORDER BY u.last_activity_at DESC, u.id DESC LIMIT 20`,
+				append(sqlitedb.Args(tags), unitID)...)
+			if err != nil {
+				return err
 			}
-			if match {
-				shared = append(shared, u)
-				if len(shared) >= 20 {
-					break
+			for _, r := range tRows {
+				id := r.Int("id")
+				if !seen[id] {
+					seen[id] = true
+					ids = append(ids, id)
 				}
 			}
 		}
-		for _, u := range shared {
-			if !seen[u.ID] {
-				seen[u.ID] = true
-				ids = append(ids, u.ID)
-			}
-		}
-	}
 
-	// Recent chat units + filter by policy evidence.
-	var result []map[string]any
-	err = s.st.DB().Read(ctx, func(q sqlitedb.Querier) error {
+		// Recent same-chat units + filter by policy evidence.
 		args := make([]any, 0, 5+len(policies))
 		args = append(args, msg.Source, msg.Account, msg.Channel)
 		args = append(args, sqlitedb.Args(policies)...)
@@ -324,24 +337,34 @@ func (s *Service) ContextCandidates(ctx context.Context, unitID int64, msg Conte
 		for _, r := range eRows {
 			allowed[r.Int("unit_id")] = true
 		}
+		uRows, err := sqlitedb.Query(ctx, q,
+			"SELECT id, kind, title, summary, status FROM units WHERE id IN ("+sqlitedb.Marks(len(ids))+")",
+			sqlitedb.Args(ids)...)
+		if err != nil {
+			return err
+		}
+		byID := make(map[int64]sqlitedb.Row, len(uRows))
+		for _, ur := range uRows {
+			byID[ur.Int("id")] = ur
+		}
 		for _, id := range ids {
 			if !allowed[id] {
 				continue
 			}
-			u, ok := snap.Units[id]
+			ur, ok := byID[id]
 			if !ok {
 				continue
 			}
 			summary := ""
-			if u.Summary != nil {
-				summary = truncRunes(*u.Summary, 1200)
+			if !ur.IsNull("summary") {
+				summary = truncRunes(ur.Str("summary"), 1200)
 			}
 			result = append(result, map[string]any{
-				"id":      u.ID,
-				"kind":    u.Kind,
-				"title":   u.Title,
+				"id":      ur.Int("id"),
+				"kind":    ur.Str("kind"),
+				"title":   ur.Str("title"),
 				"summary": summary,
-				"status":  u.Status,
+				"status":  ur.Str("status"),
 			})
 		}
 		return nil
@@ -543,7 +566,9 @@ func (s *Service) PrepareTaskContext(ctx context.Context, task AgentTaskRow, msg
 		if err != nil {
 			return nil, err
 		}
-		_, _ = RecordUsage(c, s.st, ai, reply.Usage)
+		if _, err := RecordUsage(c, s.st, ai, reply.Usage); err != nil {
+			return nil, fmt.Errorf("record task context usage: %w", err)
+		}
 		if reply.Stop != "end" {
 			return nil, errors.New("Task context preparation incomplete: " + reply.Stop)
 		}
@@ -567,6 +592,7 @@ func (s *Service) PrepareTaskContext(ctx context.Context, task AgentTaskRow, msg
 		return nil, err
 	}
 	brief, _ := resp["brief"].(string)
+	brief = strings.TrimSpace(brief)
 	if brief == "" {
 		return nil, errors.New("AI returned an empty task brief")
 	}

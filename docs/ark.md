@@ -19,14 +19,19 @@ ARK's assistant then sorts each item into a project, or you file it yourself.
 
 The token is not stored in `config/settings.local.json`. It is kept in
 `config/ark-token.local.json` (ignored by Git), encrypted with Windows DPAPI for the
-current Windows user. On other systems the file is readable only by its owner.
+current Windows user (pure Go via `crypt32.dll` with `CGO_ENABLED=0`; legacy `plain`
+records remain readable for lossless migration and are re-encrypted to `dpapi` on save).
+On other systems the file is stored with mode `0600` (readable only by its owner).
 The settings API returns only whether a token is set and its last four characters;
 all ARK requests are made by the Info Hub service, never by the browser.
 
 The URL, project and @ARK switch are saved in `config/settings.local.json` as `ark.url`,
 `ark.project` and `ark.mentions`. The local YAML can also set `ark.proxy` (`auto`,
-`direct` or a proxy URL), `ark.timeout_seconds` and `ark.infohub_url` (the address used
-for links back to Info Hub; default is this dashboard's address).
+`direct` or a proxy URL), `ark.timeout_seconds`, `ark.infohub_url` (the address used
+for links back to Info Hub; default is this dashboard's address),
+`ark.mention_settle_seconds` (default `90`) and `ark.mention_organize_wait_seconds`
+(default `900`). External edits to `config/hub.local.yaml` or `config/settings.local.json`
+are hot-reloaded automatically by the background loops (every 3s).
 
 ## Push a unit
 
@@ -50,10 +55,16 @@ With **@ARK from my chats** on, start a message with `@ARK` in any synced chat:
 @ARK Ask the lab for the updated GPU schedule
 ```
 
-Info Hub sends the text after `@ARK` to ARK. If the message is a reply, the quoted
-message is added below it. A message that is only `@ARK` in reply to another message
-sends that quoted message. The item records the chat, the sender and the source
-(`feishu` for Feishu, otherwise the source's own name).
+Info Hub waits for the AI organizer to file the message's conversation (up to
+`ark.mention_organize_wait_seconds`, queuing it at the front of the AI queue via
+`UrgentPending` wakeup), gathers the shared task context (replied message, nearby
+conversation, related units and attachments), and forms a unit using AI (falling back to
+deterministic rules). If the message is already filed under a unit, that unit is reused.
+A message that is only `@ARK` in reply to another message (or with nearby chat context)
+still pushes cleanly; only an empty message with no reply and no nearby messages is
+rejected. The item records the chat, the sender, safe `http`/`https` source links
+(`Original:` and `Original @ARK message:`), and the source (`feishu` for Feishu,
+otherwise the source's own name).
 
 Only your own account can trigger this, checked by account id as for `@infohub`:
 

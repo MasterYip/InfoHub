@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -124,6 +125,18 @@ type PushResult struct {
 	Push      PushRow `json:"push"`
 }
 
+// PushStatusResult is returned by RefreshStatus to match the /api/ark/status contract.
+type PushStatusResult struct {
+	OK    bool    `json:"ok"`
+	Push  PushRow `json:"push"`
+	Title any     `json:"title"`
+}
+
+type unitLockEntry struct {
+	mu   sync.Mutex
+	refs int
+}
+
 // Client talks to an ARK Inbox server using a Bearer Inbox push token.
 type Client struct {
 	Cfg     *config.Config
@@ -133,27 +146,87 @@ type Client struct {
 	BaseURL string
 	Sleep   func(time.Duration)
 	Now     func() time.Time
+
+	unitMu    sync.Mutex
+	unitLocks map[int64]*unitLockEntry
+
+	httpMu         sync.Mutex
+	httpProxy      string
+	httpTimeoutSec float64
+	managedHTTP    bool
+}
+
+// lockUnit serializes manual PushUnit and background mention SendQueued decisions/writes
+// for the same unit without holding any SQLite lock across HTTP calls.
+func (c *Client) lockUnit(unitID int64) func() {
+	c.unitMu.Lock()
+	if c.unitLocks == nil {
+		c.unitLocks = make(map[int64]*unitLockEntry)
+	}
+	entry := c.unitLocks[unitID]
+	if entry == nil {
+		entry = &unitLockEntry{}
+		c.unitLocks[unitID] = entry
+	}
+	entry.refs++
+	c.unitMu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		c.unitMu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(c.unitLocks, unitID)
+		}
+		c.unitMu.Unlock()
+	}
 }
 
 // NewClient creates an ARK Client configured from cfg and st.
 func NewClient(cfg *config.Config, st *store.Store) *Client {
 	tokenPath := ""
-	timeout := 20 * time.Second
+	timeoutSec := 20.0
 	proxy := "auto"
 	if cfg != nil {
 		tokenPath = cfg.ArkTokenPath()
 		if sec := cfg.GetFloat("ark.timeout_seconds", 20); sec > 0 {
-			timeout = time.Duration(sec * float64(time.Second))
+			timeoutSec = sec
 		}
 		proxy = cfg.GetString("ark.proxy", "auto")
 	}
 	return &Client{
-		Cfg:    cfg,
-		Store:  st,
-		Tokens: NewTokenStore(tokenPath),
-		HTTP:   newHTTPClient(proxy, timeout),
-		Sleep:  time.Sleep,
-		Now:    time.Now,
+		Cfg:            cfg,
+		Store:          st,
+		Tokens:         NewTokenStore(tokenPath),
+		HTTP:           newHTTPClient(proxy, time.Duration(timeoutSec*float64(time.Second))),
+		Sleep:          time.Sleep,
+		Now:            time.Now,
+		httpProxy:      proxy,
+		httpTimeoutSec: timeoutSec,
+		managedHTTP:    true,
+	}
+}
+
+// syncHTTPConfig refreshes the managed HTTP client when ark.proxy or ark.timeout_seconds changed.
+func (c *Client) syncHTTPConfig() {
+	if c.Cfg == nil {
+		return
+	}
+	c.httpMu.Lock()
+	defer c.httpMu.Unlock()
+	if !c.managedHTTP {
+		return
+	}
+	proxy := c.Cfg.GetString("ark.proxy", "auto")
+	timeoutSec := c.Cfg.GetFloat("ark.timeout_seconds", 20)
+	if timeoutSec <= 0 {
+		timeoutSec = 20
+	}
+	if proxy != c.httpProxy || timeoutSec != c.httpTimeoutSec {
+		c.HTTP = newHTTPClient(proxy, time.Duration(timeoutSec*float64(time.Second)))
+		c.httpProxy = proxy
+		c.httpTimeoutSec = timeoutSec
 	}
 }
 
@@ -198,8 +271,11 @@ func (c *Client) sleep(d time.Duration) {
 }
 
 func (c *Client) httpClient() *http.Client {
-	if c.HTTP != nil {
-		return c.HTTP
+	c.httpMu.Lock()
+	hc := c.HTTP
+	c.httpMu.Unlock()
+	if hc != nil {
+		return hc
 	}
 	return &http.Client{Timeout: 20 * time.Second}
 }
@@ -273,10 +349,7 @@ func (c *Client) doRequest(ctx context.Context, method, path string, payload map
 	}
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
-		msg := err.Error()
-		if len(msg) > 200 {
-			msg = msg[:200]
-		}
+		msg := cutRunes(err.Error(), 200)
 		return nil, &ArkError{Message: "Could not reach ARK: " + msg, Code: "NETWORK", Status: 0}
 	}
 	defer resp.Body.Close()
@@ -288,7 +361,7 @@ func (c *Client) doRequest(ctx context.Context, method, path string, payload map
 		return nil, parseHTTPError(resp.StatusCode, resp.Header, raw)
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
-		return map[string]any{"_http_status": resp.StatusCode}, nil
+		return map[string]any{}, nil
 	}
 	var out map[string]any
 	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
@@ -298,8 +371,19 @@ func (c *Client) doRequest(ctx context.Context, method, path string, payload map
 			Status:  resp.StatusCode,
 		}
 	}
-	out["_http_status"] = resp.StatusCode
 	return out, nil
+}
+
+func errorFieldString(v any) string {
+	if v == nil {
+		return ""
+	}
+	switch x := v.(type) {
+	case string:
+		return strings.TrimSpace(x)
+	default:
+		return strings.TrimSpace(fmt.Sprint(x))
+	}
 }
 
 func parseHTTPError(status int, headers http.Header, raw []byte) *ArkError {
@@ -308,17 +392,25 @@ func parseHTTPError(status int, headers http.Header, raw []byte) *ArkError {
 	if json.Unmarshal(raw, &obj) == nil && obj != nil {
 		switch e := obj["error"].(type) {
 		case map[string]any:
-			code, _ = e["code"].(string)
-			detail, _ = e["message"].(string)
+			code = errorFieldString(e["code"])
+			detail = errorFieldString(e["message"])
 		case string:
-			code, _ = obj["code"].(string)
-			detail = e
+			code = errorFieldString(obj["code"])
+			detail = strings.TrimSpace(e)
+		case nil:
+			code = errorFieldString(obj["code"])
+		default:
+			code = errorFieldString(obj["code"])
+			detail = errorFieldString(e)
 		}
 	}
 	var retryPtr *float64
 	if status == 429 {
 		if ra := strings.TrimSpace(headers.Get("Retry-After")); ra != "" {
-			if sec, err := strconv.ParseFloat(ra, 64); err == nil && sec >= 0 {
+			if sec, err := strconv.ParseFloat(ra, 64); err == nil && !math.IsNaN(sec) && !math.IsInf(sec, 0) {
+				if sec < 0 {
+					sec = 0
+				}
 				retryPtr = &sec
 			}
 		}
@@ -352,9 +444,7 @@ func parseHTTPError(status int, headers http.Header, raw []byte) *ArkError {
 	if code == "INBOX_RATE_LIMITED" && retryPtr != nil {
 		baseMsg = fmt.Sprintf("ARK rate limit reached. Try again in %d s.", int(math.Ceil(*retryPtr)))
 	}
-	if len(detail) > 300 {
-		detail = detail[:300]
-	}
+	detail = cutRunes(detail, 300)
 	if detail != "" && !strings.Contains(baseMsg, detail) {
 		baseMsg += " (" + detail + ")"
 	}

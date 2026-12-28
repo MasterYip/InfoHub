@@ -193,6 +193,29 @@ func (a *App) handleBackupsGet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, r, http.StatusOK, a.Backup.Status())
 }
 
+var publicSavedKeyAllowlist = func() map[string]bool {
+	m := make(map[string]bool, len(config.EditableKeys)+2)
+	for _, k := range config.EditableKeys {
+		if k == "ai.api_key" {
+			continue
+		}
+		m[k] = true
+	}
+	m["ark.mentions_since"] = true
+	m["agent_tasks.enabled_since"] = true
+	return m
+}()
+
+func publicSavedSettings(raw map[string]any) map[string]any {
+	out := make(map[string]any)
+	for k, v := range raw {
+		if publicSavedKeyAllowlist[k] {
+			out[k] = v
+		}
+	}
+	return out
+}
+
 func (a *App) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 	vals := make(map[string]any, len(config.EditableKeys))
 	for _, k := range config.EditableKeys {
@@ -210,8 +233,11 @@ func (a *App) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 	}
 	apiKeySet := organize.APIKey(aiMap) != ""
 	arkTok := a.Ark.TokenStatus()
+	saved := publicSavedSettings(a.Cfg.ReadSettings())
 	writeJSON(w, r, http.StatusOK, map[string]any{
+		"editable":           config.EditableKeys,
 		"values":             vals,
+		"saved":              saved,
 		"api_key_configured": apiKeySet,
 		"ark_token":          arkTok,
 		"restart_needed_for": []string{"hub.poll_minutes", "hub.retention_days", "ai.interval_minutes"},
@@ -238,7 +264,10 @@ func (a *App) handleArkPushes(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
-	writeJSON(w, r, http.StatusOK, map[string]any{"pushes": rows})
+	writeJSON(w, r, http.StatusOK, map[string]any{
+		"pushes":     rows,
+		"configured": a.Ark.Configured(),
+	})
 }
 
 func (a *App) handleAgentTasks(w http.ResponseWriter, r *http.Request) {

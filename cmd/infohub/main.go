@@ -285,7 +285,8 @@ func cmdServe(cf commonFlags, args []string, withLoops bool) error {
 		defer sched.Stop()
 
 		arkWorker := ark.NewWorker(arkClient)
-		go arkWorker.Run(ctx, 5*time.Second)
+		arkWorker.Organize = svc
+		go arkWorker.Run(ctx, 3*time.Second)
 
 		go syncLoop(ctx, cfg, syncRunner, svc)
 		go organizeLoop(ctx, cfg, svc)
@@ -315,20 +316,42 @@ func syncLoop(ctx context.Context, cfg *config.Config, runner *ihsync.Runner, sv
 }
 
 func organizeLoop(ctx context.Context, cfg *config.Config, svc *organize.Service) {
-	intervalMin := max(1, cfg.GetInt("ai.interval_minutes", 15))
-	ticker := time.NewTicker(time.Duration(intervalMin) * time.Minute)
+	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
+	nextRegular := time.Now().Add(time.Duration(max(1, cfg.GetInt("ai.interval_minutes", 15))) * time.Minute)
+	var nextUrgent time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if cfg.GetBool("ai.enabled", false) {
-				_, _ = svc.RunAIOrganizer(ctx, nil)
-				if cfg.GetBool("organize.polish", true) {
-					_, _ = svc.RunPolish(ctx, nil)
+			_, _ = cfg.ReloadIfChanged()
+			if !cfg.GetBool("ai.enabled", false) {
+				continue
+			}
+			now := time.Now()
+			regular := !now.Before(nextRegular)
+			urgent := false
+			if !regular && !now.Before(nextUrgent) {
+				if u, err := svc.UrgentPending(ctx); err == nil && u {
+					urgent = true
 				}
-				svc.Invalidate()
+			}
+			if !regular && !urgent {
+				continue
+			}
+			res, err := svc.RunAIOrganizer(ctx, nil)
+			if err != nil || (res != nil && res["error"] != nil && fmt.Sprint(res["error"]) != "") {
+				nextUrgent = time.Now().Add(60 * time.Second)
+			} else {
+				nextUrgent = time.Time{}
+			}
+			if regular && cfg.GetBool("organize.polish", true) {
+				_, _ = svc.RunPolish(ctx, nil)
+			}
+			svc.Invalidate()
+			if regular {
+				nextRegular = time.Now().Add(time.Duration(max(1, cfg.GetInt("ai.interval_minutes", 15))) * time.Minute)
 			}
 		}
 	}

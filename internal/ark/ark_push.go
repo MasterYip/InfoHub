@@ -101,7 +101,26 @@ func (c *Client) finishPayload(payload map[string]any) (map[string]any, error) {
 	return payload, nil
 }
 
+type mentionPayloadSpec struct {
+	Message  sqlitedb.Row
+	Request  string
+	Evidence map[string]any
+	Key      string
+}
+
+func isSafeHTTPURL(raw string) bool {
+	if raw == "" {
+		return false
+	}
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
 func (c *Client) buildUnitPayload(ctx context.Context, unitID int64, note string) (map[string]any, error) {
+	return c.buildUnitPayloadWithMention(ctx, unitID, note, nil)
+}
+
+func (c *Client) buildUnitPayloadWithMention(ctx context.Context, unitID int64, note string, mention *mentionPayloadSpec) (map[string]any, error) {
 	var uRow sqlitedb.Row
 	var tags []string
 	var msgs []sqlitedb.Row
@@ -132,6 +151,11 @@ WHERE um.unit_id=? ORDER BY m.sent_at LIMIT 200`, unitID)
 	}
 	tz := c.tz()
 	var lines []string
+	var head, tail []string
+	if mention != nil {
+		head, tail = contextLines(c, mention)
+		lines = append(lines, head...)
+	}
 	if note = strings.TrimSpace(note); note != "" {
 		lines = append(lines, "**My note**", note, "")
 	}
@@ -147,8 +171,11 @@ WHERE um.unit_id=? ORDER BY m.sent_at LIMIT 200`, unitID)
 	if len(when) > 0 {
 		lines = append(lines, strings.Join(when, " · "), "")
 	}
+	if len(tail) > 0 {
+		lines = append(lines, tail...)
+	}
 	const evLimit = 8
-	if len(msgs) > 0 {
+	if len(msgs) > 0 && mention == nil {
 		lines = append(lines, "**Messages**")
 		start := max(0, len(msgs)-evLimit)
 		for _, m := range msgs[start:] {
@@ -167,6 +194,16 @@ WHERE um.unit_id=? ORDER BY m.sent_at LIMIT 200`, unitID)
 			lines = append(lines, fmt.Sprintf("- … %d earlier messages in Info Hub", len(msgs)-evLimit))
 		}
 		lines = append(lines, "")
+	}
+	openLink := ""
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if cand := strings.TrimSpace(msgs[i].Str("link")); isSafeHTTPURL(cand) {
+			openLink = cand
+			break
+		}
+	}
+	if openLink != "" {
+		lines = append(lines, "Original: "+openLink)
 	}
 	lines = append(lines, fmt.Sprintf("Info Hub unit #%d", unitID))
 
@@ -197,6 +234,12 @@ WHERE um.unit_id=? ORDER BY m.sent_at LIMIT 200`, unitID)
 	if due > 0 {
 		dueISO = time.Unix(due, 0).In(tz).Format(time.RFC3339)
 	}
+	meta := map[string]any{
+		"infohub_unit_id": unitID,
+		"infohub_kind":    kind,
+		"origin_source":   originSource,
+		"status":          uRow.Str("status"),
+	}
 	payload := map[string]any{
 		"title":           uRow.Str("title"),
 		"body":            strings.TrimSpace(strings.Join(lines, "\n")),
@@ -209,12 +252,31 @@ WHERE um.unit_id=? ORDER BY m.sent_at LIMIT 200`, unitID)
 		"due_at":          dueISO,
 		"tags":            UnitTags(tags),
 		"idempotency_key": unitIdempotencyKey(unitID, note),
-		"meta": map[string]any{
-			"infohub_unit_id": unitID,
-			"infohub_kind":    kind,
-			"origin_source":   originSource,
-			"status":          uRow.Str("status"),
-		},
+		"meta":            meta,
+	}
+	if mention != nil {
+		payload["title"] = Redact(uRow.Str("title"))
+		bodyStr := Redact(strings.TrimSpace(strings.Join(lines, "\n")))
+		if mention.Key != "" {
+			payload["idempotency_key"] = mention.Key
+		}
+		meta["infohub_message_id"] = mention.Message.Int("id")
+		if rel, ok := mention.Evidence["related_units"].([]map[string]any); ok {
+			relIDs := make([]int64, 0, min(len(rel), 13))
+			for _, u := range rel {
+				if id, ok := u["id"].(int64); ok {
+					relIDs = append(relIDs, id)
+					if len(relIDs) == 13 {
+						break
+					}
+				}
+			}
+			meta["related_units"] = relIDs
+		}
+		if link := strings.TrimSpace(mention.Message.Str("link")); isSafeHTTPURL(link) {
+			bodyStr += "\nOriginal @ARK message: " + link
+		}
+		payload["body"] = bodyStr
 	}
 	return c.finishPayload(payload)
 }
@@ -241,6 +303,8 @@ func (c *Client) PushUnit(ctx context.Context, unitID int64, note string) (PushR
 	}
 	ref := fmt.Sprintf("unit:%d", unitID)
 	idemKey, _ := payload["idempotency_key"].(string)
+	unlock := c.lockUnit(unitID)
+	defer unlock()
 	result, err := c.pushWithRetry(ctx, payload, 3, 5*time.Second)
 	if err != nil {
 		var aerr *ArkError
@@ -282,8 +346,9 @@ func (c *Client) PushUnit(ctx context.Context, unitID int64, note string) (PushR
 	return PushResult{OK: true, Duplicate: dup, Push: pushRow}, nil
 }
 
-// PushStatus refreshes the remote ARK status for a pushed unit.
-func (c *Client) PushStatus(ctx context.Context, unitID int64) (PushRow, error) {
+// RefreshStatus refreshes the remote ARK status for a pushed unit and returns
+// the wrapper shape expected by POST /api/ark/status ({ok, push, title}).
+func (c *Client) RefreshStatus(ctx context.Context, unitID int64) (PushStatusResult, error) {
 	ref := fmt.Sprintf("unit:%d", unitID)
 	var existing sqlitedb.Row
 	var ok bool
@@ -292,33 +357,64 @@ func (c *Client) PushStatus(ctx context.Context, unitID int64) (PushRow, error) 
 		existing, ok, err = sqlitedb.QueryOne(ctx, q, "SELECT * FROM ark_pushes WHERE ref=?", ref)
 		return err
 	}); err != nil {
-		return PushRow{}, err
+		return PushStatusResult{}, err
 	}
 	if !ok || existing.Str("ark_id") == "" {
-		return PushRow{}, ErrNotFound
+		return PushStatusResult{}, ErrNotFound
 	}
-	res, err := c.doRequest(ctx, http.MethodGet, "/api/inbox/v1/items/"+url.PathEscape(existing.Str("ark_id")), nil)
+	origArkID := existing.Str("ark_id")
+	res, err := c.doRequest(ctx, http.MethodGet, "/api/inbox/v1/items/"+url.PathEscape(origArkID), nil)
 	if err != nil {
-		return PushRow{}, err
+		return PushStatusResult{}, err
 	}
 	newStatus := existing.Str("ark_status")
 	if s, ok := res["status"].(string); ok && s != "" {
 		newStatus = s
 	}
 	var updated PushRow
+	var updatedRows int64
+	var rowFound bool
 	if err := c.Store.DB().WriteTx(ctx, func(q sqlitedb.Querier) error {
-		if err := recordPushTx(ctx, q, c.nowTime().Unix(), ref, map[string]any{"ark_status": newStatus}); err != nil {
+		updRes, err := q.ExecContext(ctx,
+			"UPDATE ark_pushes SET ark_status=?, updated_at=? WHERE ref=? AND ark_id=?",
+			newStatus, c.nowTime().Unix(), ref, origArkID,
+		)
+		if err != nil {
+			return err
+		}
+		updatedRows, err = updRes.RowsAffected()
+		if err != nil {
 			return err
 		}
 		row, found, err := sqlitedb.QueryOne(ctx, q, "SELECT * FROM ark_pushes WHERE ref=?", ref)
-		if err == nil && found {
+		if err != nil {
+			return err
+		}
+		rowFound = found
+		if found {
 			updated = rowToPushRow(row)
 		}
-		return err
+		return nil
 	}); err != nil {
+		return PushStatusResult{}, err
+	}
+	if !rowFound {
+		return PushStatusResult{}, ErrNotFound
+	}
+	var title any
+	if updatedRows > 0 && updated.ArkID == origArkID {
+		title = res["title"]
+	}
+	return PushStatusResult{OK: true, Push: updated, Title: title}, nil
+}
+
+// PushStatus refreshes the remote ARK status for a pushed unit.
+func (c *Client) PushStatus(ctx context.Context, unitID int64) (PushRow, error) {
+	res, err := c.RefreshStatus(ctx, unitID)
+	if err != nil {
 		return PushRow{}, err
 	}
-	return updated, nil
+	return res.Push, nil
 }
 
 // ListPushes returns recent @ARK message push records.

@@ -528,6 +528,7 @@ export const I18N_ZH = Object.freeze({
   "ARK push failed: {error}": "推送到 ARK 失败：{error}",
   "ARK server URL": "ARK 服务器地址",
   "Inbox push token": "Inbox 推送令牌",
+  "ark.token": "ARK 令牌",
   "Configured · …{last4}": "已配置 · …{last4}",
   "Paste the arki_ token from ARK": "粘贴 ARK 中的 arki_ 令牌",
   "Remove token": "移除令牌",

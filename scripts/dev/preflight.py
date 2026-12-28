@@ -75,9 +75,9 @@ GATES_SPEC = [
         "summary": "Full pre-deploy core build & test gate (G1 ⊂ G2)",
         "checks": [
             "all G1 invariants + standalone publish_public.py --scan-only (when present)",
-            "full gofmt + go vet + internal/archtest + core Go -race tests (incl. internal/webui/webui_test.go dist freshness & BuildUnitFilter contract test)",
+            "full gofmt + go vet + internal/archtest + core Go -race tests (incl. internal/ark & internal/server @ARK contract/502 error tests, internal/webui/webui_test.go dist freshness & BuildUnitFilter contract test)",
             "TestPerfRatchet check",
-            "all tests/js/*.test.mjs (incl. tests/js/i18n.test.mjs duplicate-key guard & tests/contracts/unit_query_cases.json) + scripts Python py_compile",
+            "all tests/js/*.test.mjs (incl. tests/js/ark_push.test.mjs, tests/js/i18n.test.mjs duplicate-key guard & tests/contracts/unit_query_cases.json) + scripts Python py_compile",
             "go generate ./internal/webui + go build ./cmd/infohub",
             "cargo check (when desktop/src-tauri and webkit2gtk available)",
         ],

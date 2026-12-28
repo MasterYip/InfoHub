@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -52,15 +53,17 @@ type tokenFileRecord struct {
 
 // TokenStore manages config/ark-token.local.json without ever returning the full token in Status.
 type TokenStore struct {
+	mu        sync.RWMutex
 	Path      string
 	Protector TokenProtector
 }
 
-// NewTokenStore creates a TokenStore backed by path using PlainProtector by default.
+// NewTokenStore creates a TokenStore backed by path using the platform default protector
+// (DPAPIProtector on Windows, PlainProtector on other platforms).
 func NewTokenStore(path string) *TokenStore {
 	return &TokenStore{
 		Path:      path,
-		Protector: PlainProtector{},
+		Protector: defaultTokenProtector(),
 	}
 }
 
@@ -68,10 +71,11 @@ func (ts *TokenStore) protector() TokenProtector {
 	if ts.Protector != nil {
 		return ts.Protector
 	}
-	return PlainProtector{}
+	return defaultTokenProtector()
 }
 
 // Save validates and atomically writes token with 0600 permissions on Unix.
+// Error messages never include the token or protected payload.
 func (ts *TokenStore) Save(token string) (TokenStatus, error) {
 	token = strings.TrimSpace(token)
 	if !tokenRE.MatchString(token) {
@@ -79,7 +83,7 @@ func (ts *TokenStore) Save(token string) (TokenStatus, error) {
 	}
 	format, data, err := ts.protector().Protect([]byte(token))
 	if err != nil {
-		return TokenStatus{}, err
+		return TokenStatus{}, errors.New("ark: token could not be protected")
 	}
 	rec := tokenFileRecord{
 		Format:  format,
@@ -88,27 +92,53 @@ func (ts *TokenStore) Save(token string) (TokenStatus, error) {
 	}
 	encoded, err := json.Marshal(rec)
 	if err != nil {
-		return TokenStatus{}, err
+		return TokenStatus{}, errors.New("ark: token record could not be encoded")
 	}
-	if err := os.MkdirAll(filepath.Dir(ts.Path), 0o755); err != nil {
-		return TokenStatus{}, err
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	dir := filepath.Dir(ts.Path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return TokenStatus{}, errors.New("ark: token file could not be written")
 	}
-	tmp := ts.Path + ".tmp"
-	if err := os.WriteFile(tmp, encoded, 0o600); err != nil {
-		return TokenStatus{}, err
+	f, err := os.CreateTemp(dir, filepath.Base(ts.Path)+".*.tmp")
+	if err != nil {
+		return TokenStatus{}, errors.New("ark: token file could not be written")
 	}
-	_ = os.Chmod(tmp, 0o600)
+	tmp := f.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		return TokenStatus{}, errors.New("ark: token file could not be written")
+	}
+	if _, err := f.Write(encoded); err != nil {
+		_ = f.Close()
+		return TokenStatus{}, errors.New("ark: token file could not be written")
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return TokenStatus{}, errors.New("ark: token file could not be written")
+	}
+	if err := f.Close(); err != nil {
+		return TokenStatus{}, errors.New("ark: token file could not be written")
+	}
 	if err := os.Rename(tmp, ts.Path); err != nil {
-		_ = os.Remove(tmp)
-		return TokenStatus{}, err
+		return TokenStatus{}, errors.New("ark: token file could not be written")
 	}
+	cleanup = false
 	return tokenStatusFrom(token), nil
 }
 
 // Load returns the stored token, or "" with nil error if no token file exists.
 // Error messages never include file contents.
 func (ts *TokenStore) Load() (string, error) {
+	ts.mu.RLock()
 	raw, err := os.ReadFile(ts.Path)
+	ts.mu.RUnlock()
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
@@ -128,8 +158,10 @@ func (ts *TokenStore) Load() (string, error) {
 
 // Clear removes the stored token file if present.
 func (ts *TokenStore) Clear() (TokenStatus, error) {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
 	if err := os.Remove(ts.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return TokenStatus{}, err
+		return TokenStatus{}, errors.New("ark: token file could not be removed")
 	}
 	return TokenStatus{}, nil
 }

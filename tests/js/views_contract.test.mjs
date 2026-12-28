@@ -626,3 +626,131 @@ describe("F-0351 full-pages UX audit regressions", () => {
     assert.ok(groupsSrc.indexOf("pendingFetches") < groupsSrc.indexOf("export async function render("));
   });
 });
+
+describe("settings.js @ARK push list, retry, and reload contract (T-1131)", () => {
+  const saved = {};
+  beforeEach(() => {
+    const { doc, FakeNode } = createDomShim();
+    saved.document = globalThis.document;
+    saved.Node = globalThis.Node;
+    saved.localStorage = globalThis.localStorage;
+    saved.location = globalThis.location;
+    saved.fetch = globalThis.fetch;
+    saved.setInterval = globalThis.setInterval;
+    saved.clearInterval = globalThis.clearInterval;
+    const store = new Map();
+    globalThis.document = doc;
+    globalThis.Node = FakeNode;
+    globalThis.localStorage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+      clear: () => store.clear(),
+    };
+    globalThis.location = { origin: "http://localhost:8765", search: "", pathname: "/", href: "http://localhost:8765/" };
+    globalThis.setInterval = () => 1;
+    globalThis.clearInterval = () => {};
+  });
+  afterEach(() => {
+    globalThis.document = saved.document;
+    globalThis.Node = saved.Node;
+    globalThis.localStorage = saved.localStorage;
+    globalThis.location = saved.location;
+    globalThis.fetch = saved.fetch;
+    globalThis.setInterval = saved.setInterval;
+    globalThis.clearInterval = saved.clearInterval;
+  });
+
+  it("renders pushed/failed/retry/ignored rows, retries exact IDs, and reloads list", async () => {
+    const mod = await import("../../web/js/views/settings.js");
+    const container = document.createElement("main");
+    const ac = new AbortController();
+    const rows = [
+      { id: 10, source: "lark", channel_name: "Ops", sender_name: "Alice", status: "pushed", ark_status: "filed", title: "Row Pushed", text: "done", web_url: "https://ark.example/10" },
+      { id: 11, source: "lark", channel_name: "Ops", sender_name: "Alice", status: "failed", title: "Row Failed", text: "boom", error: "INBOX_RATE_LIMITED" },
+      { id: 12, source: "lark", channel_name: "Ops", sender_name: "Alice", status: "retry", title: "Row Retry", text: "later", error: "INBOX_TOKEN_INVALID" },
+      { id: 13, source: "lark", channel_name: "Ops", sender_name: "Bob", status: "ignored", title: "Row Ignored", text: "skip" },
+    ];
+    let listCalls = 0;
+    const retriedIds = [];
+    try {
+      await mod.render(container, {
+        api: async (url, body) => {
+          if (url === "/api/ark/retry") {
+            retriedIds.push(body?.id);
+            const target = rows.find((r) => r.id === body?.id);
+            if (target) {
+              target.status = "queued";
+              target.error = "";
+            }
+            return { ok: true };
+          }
+          if (url === "/api/settings") {
+            return {
+              values: { "me.names": ["Alice"], "apps.today_scope": "mine", "hub.backup.enabled": true, "hub.backup.interval_days": 7 },
+              restart_needed_for: ["hub.poll_minutes"],
+              ark_token: { set: true, last4: "9876" },
+            };
+          }
+          if (url.startsWith("/api/channels?days=30")) return [];
+          if (url === "/api/schedules") return [];
+          if (url === "/api/backups") return { enabled: true, copies: 0, directory: "/tmp/b", running: false, queued: false };
+          if (url === "/api/agent-tasks") return [];
+          if (url.startsWith("/api/ark/pushes")) {
+            listCalls += 1;
+            return { configured: true, pushes: rows.map((r) => ({ ...r })) };
+          }
+          if (url.startsWith("/api/people")) return { vips: [], watchers: [], people: [] };
+          return {};
+        },
+        theme: {
+          getTheme: () => "light",
+          setTheme: () => {},
+          getPreset: () => "linear-precision",
+          setPreset: () => {},
+          getDensity: () => "default",
+          setDensity: () => {},
+          PRESETS: [{ id: "linear-precision", label: "Linear", desc: "Crisp" }],
+          DENSITIES: ["default"],
+        },
+        signal: ac.signal,
+      });
+
+      const arkSection = container.querySelectorAll("details").find((d) => d.textContent.includes("Recent @ARK messages"));
+      assert.ok(arkSection, "expected ARK settings section");
+      const getItems = () => arkSection.querySelectorAll(".it");
+      const getRetryBtns = () => getItems().flatMap((it) => it.querySelectorAll("button").filter((b) => b.textContent === "Retry"));
+      const listText = () => getItems().map((n) => n.textContent).join("\n");
+
+      assert.equal(listCalls, 1);
+      assert.equal(getItems().length, 4);
+      assert.match(listText(), /Row Pushed/);
+      assert.match(listText(), /Row Failed/);
+      assert.match(listText(), /Row Retry/);
+      assert.match(listText(), /Row Ignored/);
+      assert.equal(getRetryBtns().length, 3, "Retry button must appear only on failed, retry, and ignored rows");
+
+      // Click Retry sequentially on failed(11), retry(12), ignored(13).
+      for (const [idx, expectedId] of [[0, 11], [1, 12], [2, 13]]) {
+        const btn = getRetryBtns()[0];
+        assert.ok(btn, `expected retry button for id=${expectedId}`);
+        await btn.onclick({ currentTarget: btn });
+        assert.deepEqual(retriedIds[idx], expectedId);
+        assert.equal(listCalls, 2 + idx);
+        assert.equal(getRetryBtns().length, 2 - idx);
+      }
+      assert.deepEqual(retriedIds, [11, 12, 13]);
+
+      // Click manual Refresh button and verify reload picks up newly appended row.
+      rows.unshift({ id: 14, source: "lark", channel_name: "Ops", sender_name: "Alice", status: "pushed", ark_status: "pending", title: "Row Reloaded", text: "new" });
+      const refreshBtn = arkSection.querySelectorAll("button").find((b) => b.textContent === "Refresh");
+      assert.ok(refreshBtn, "expected Refresh button in ARK section");
+      await refreshBtn.onclick({ currentTarget: refreshBtn });
+      assert.equal(listCalls, 5);
+      assert.equal(getItems().length, 5);
+      assert.match(listText(), /Row Reloaded/);
+    } finally {
+      ac.abort();
+    }
+  });
+});

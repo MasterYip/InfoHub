@@ -372,29 +372,29 @@ func (a *App) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 	if tokRaw, hasTok := patch["ark.token"]; hasTok {
 		delete(patch, "ark.token")
 		var err error
-		if tokRaw == nil || strings.TrimSpace(stringValue(tokRaw)) == "" {
+		if tokRaw == nil {
 			_, err = a.Ark.Tokens.Clear()
 		} else {
 			_, err = a.Ark.Tokens.Save(stringValue(tokRaw))
 		}
 		if err != nil {
-			writeJSON(w, r, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			msg := err.Error()
+			if strings.HasPrefix(msg, "ark: ") {
+				msg = strings.TrimPrefix(msg, "ark: ")
+			}
+			writeJSON(w, r, http.StatusBadRequest, map[string]string{"error": msg})
 			return
 		}
 	}
-	saved := map[string]any{}
+	var saved map[string]any
 	var rescan map[string]int64
 	if len(patch) > 0 {
-		if _, err := a.Cfg.SaveSettings(patch); err != nil {
+		savedAll, err := a.Cfg.SaveSettings(patch)
+		if err != nil {
 			writeJSON(w, r, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		for k, v := range patch {
-			if k == "ai.api_key" {
-				continue
-			}
-			saved[k] = v
-		}
+		saved = publicSavedSettings(savedAll)
 		if a.Backup != nil && (patch["hub.backup.enabled"] != nil || patch["hub.backup.interval_days"] != nil) {
 			_ = a.Backup.Configure(a.Cfg.BackupEnabled(), a.Cfg.BackupIntervalDays())
 		}
@@ -402,11 +402,14 @@ func (a *App) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 			rescan, _ = a.Organize.ApplyMeNames(r.Context(), a.Cfg.GetStringSlice("me.names"))
 		}
 		a.invalidate()
+	} else {
+		saved = publicSavedSettings(a.Cfg.ReadSettings())
 	}
 	resp := map[string]any{
 		"ok":        true,
 		"saved":     saved,
 		"ark_token": a.Ark.TokenStatus(),
+		"note":      "Backup settings apply immediately; restart for sync/AI interval changes.",
 	}
 	if rescan != nil {
 		resp["rescan"] = rescan
@@ -548,19 +551,27 @@ func (a *App) handleArkTest(w http.ResponseWriter, r *http.Request) {
 		writeArkErr(w, err)
 		return
 	}
-	writeJSON(w, r, http.StatusOK, res)
+	writeJSON(w, r, http.StatusOK, map[string]any{
+		"ok":     true,
+		"label":  res["label"],
+		"user":   res["user"],
+		"limits": res["limits"],
+	})
 }
 
 func (a *App) handleArkPush(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		UnitID int64  `json:"unit_id"`
-		Note   string `json:"note"`
-	}
-	if err := readJSONBody(w, r, &body, MaxBodyBytes); err != nil || body.UnitID <= 0 {
-		writeJSON(w, r, http.StatusBadRequest, map[string]string{"error": "unit_id required"})
+	var body map[string]json.RawMessage
+	if err := readJSONBody(w, r, &body, MaxBodyBytes); err != nil {
+		writeJSON(w, r, http.StatusBadRequest, map[string]string{"error": "unit_id required", "code": "INVALID"})
 		return
 	}
-	res, err := a.Ark.PushUnit(r.Context(), body.UnitID, body.Note)
+	unitID, ok := parsePositiveIDRaw(body["unit_id"])
+	if !ok {
+		writeJSON(w, r, http.StatusBadRequest, map[string]string{"error": "unit_id required", "code": "INVALID"})
+		return
+	}
+	note := parseNoteRaw(body["note"], 4000)
+	res, err := a.Ark.PushUnit(r.Context(), unitID, note)
 	if err != nil {
 		writeArkErr(w, err)
 		return
@@ -570,53 +581,170 @@ func (a *App) handleArkPush(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleArkStatus(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		UnitID int64 `json:"unit_id"`
-	}
-	if err := readJSONBody(w, r, &body, MaxBodyBytes); err != nil || body.UnitID <= 0 {
-		writeJSON(w, r, http.StatusBadRequest, map[string]string{"error": "unit_id required"})
+	var body map[string]json.RawMessage
+	if err := readJSONBody(w, r, &body, MaxBodyBytes); err != nil {
+		writeJSON(w, r, http.StatusBadRequest, map[string]string{"error": "unit_id required", "code": "INVALID"})
 		return
 	}
-	row, err := a.Ark.PushStatus(r.Context(), body.UnitID)
+	unitID, ok := parsePositiveIDRaw(body["unit_id"])
+	if !ok {
+		writeJSON(w, r, http.StatusBadRequest, map[string]string{"error": "unit_id required", "code": "INVALID"})
+		return
+	}
+	res, err := a.Ark.RefreshStatus(r.Context(), unitID)
 	if err != nil {
 		writeArkErr(w, err)
 		return
 	}
 	a.invalidate()
-	writeJSON(w, r, http.StatusOK, row)
+	writeJSON(w, r, http.StatusOK, res)
 }
 
 func (a *App) handleArkRetry(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		ID int64 `json:"id"`
-	}
-	if err := readJSONBody(w, r, &body, MaxBodyBytes); err != nil || body.ID <= 0 {
-		writeJSON(w, r, http.StatusBadRequest, map[string]string{"error": "id required"})
+	var body map[string]json.RawMessage
+	if err := readJSONBody(w, r, &body, MaxBodyBytes); err != nil {
+		writeJSON(w, r, http.StatusBadRequest, map[string]string{"error": "id required", "code": "INVALID"})
 		return
 	}
-	ok, err := a.Ark.Retry(r.Context(), body.ID)
+	id, ok := parsePositiveIDRaw(body["id"])
+	if !ok {
+		writeJSON(w, r, http.StatusBadRequest, map[string]string{"error": "id required", "code": "INVALID"})
+		return
+	}
+	okRetry, err := a.Ark.Retry(r.Context(), id)
 	if err != nil {
 		writeArkErr(w, err)
 		return
 	}
-	writeJSON(w, r, http.StatusOK, map[string]any{"ok": ok})
+	writeJSON(w, r, http.StatusOK, map[string]any{"ok": okRetry})
 }
 
 func writeArkErr(w http.ResponseWriter, err error) {
 	var aerr *ark.ArkError
 	if errors.As(err, &aerr) {
-		st := aerr.Status
-		if st == 0 {
-			st = http.StatusBadGateway
+		st := http.StatusBadGateway
+		if aerr.Code == "ARK_NOT_CONFIGURED" {
+			st = http.StatusBadRequest
 		}
-		writeJSON(w, nil, st, map[string]any{"error": aerr.Message, "code": aerr.Code})
+		code := aerr.Code
+		if code == "" {
+			if aerr.Status > 0 {
+				code = "HTTP_" + strconv.Itoa(aerr.Status)
+			} else {
+				code = "NETWORK"
+			}
+		}
+		out := map[string]any{"error": aerr.Message, "code": code}
+		if aerr.RetryAfter != nil {
+			out["retry_after"] = *aerr.RetryAfter
+		}
+		writeJSON(w, nil, st, out)
 		return
 	}
 	if errors.Is(err, ark.ErrNotFound) {
-		writeJSON(w, nil, http.StatusNotFound, map[string]string{"error": err.Error()})
+		writeJSON(w, nil, http.StatusNotFound, map[string]string{"error": err.Error(), "code": "NOT_FOUND"})
 		return
 	}
 	writeDomainError(w, err)
+}
+
+func parsePositiveASCIIInt(s string) (int64, bool) {
+	if s == "" {
+		return 0, false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return n, true
+}
+
+func parsePositiveIDRaw(raw json.RawMessage) (int64, bool) {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return 0, false
+	}
+	if s[0] == '"' {
+		var str string
+		if err := json.Unmarshal(raw, &str); err != nil {
+			return 0, false
+		}
+		return parsePositiveASCIIInt(strings.TrimSpace(str))
+	}
+	return parsePositiveASCIIInt(s)
+}
+
+func parseNoteRaw(raw json.RawMessage, maxRunes int) string {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" || s == "false" {
+		return ""
+	}
+	switch s[0] {
+	case '"':
+		var str string
+		if err := json.Unmarshal(raw, &str); err == nil {
+			return truncateRunes(str, maxRunes)
+		}
+	case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+		var num float64
+		if err := json.Unmarshal(raw, &num); err == nil && num == 0 {
+			return ""
+		}
+	case '[':
+		var arr []json.RawMessage
+		if err := json.Unmarshal(raw, &arr); err == nil && len(arr) == 0 {
+			return ""
+		}
+	case '{':
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &obj); err == nil && len(obj) == 0 {
+			return ""
+		}
+	}
+	return truncateRunes(s, maxRunes)
+}
+
+func parsePositiveID(v any) (int64, bool) {
+	switch x := v.(type) {
+	case json.RawMessage:
+		return parsePositiveIDRaw(x)
+	case json.Number:
+		return parsePositiveASCIIInt(strings.TrimSpace(x.String()))
+	case float64:
+		if x >= 1 && x < (1<<53) && float64(int64(x)) == x {
+			return int64(x), true
+		}
+	case int64:
+		if x > 0 {
+			return x, true
+		}
+	case int:
+		if x > 0 {
+			return int64(x), true
+		}
+	case string:
+		return parsePositiveASCIIInt(strings.TrimSpace(x))
+	}
+	return 0, false
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 || len(s) <= maxRunes {
+		return s
+	}
+	n := 0
+	for i := range s {
+		if n == maxRunes {
+			return s[:i]
+		}
+		n++
+	}
+	return s
 }
 
 func anyInt64(v any) (int64, bool) {

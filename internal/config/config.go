@@ -65,11 +65,16 @@ func IsEditableKey(key string) bool { return editableSet[key] }
 
 // Config holds merged InfoHub configuration (defaults -> YAML -> settings.local.json).
 type Config struct {
+	fileMu       sync.Mutex // serializes SaveSettings and ReloadIfChanged (lock order: fileMu -> mu)
 	mu           sync.RWMutex
 	raw          map[string]any
 	Path         string
 	RootDir      string
 	SettingsPath string
+	yamlMod      time.Time
+	yamlSize     int64
+	settingsMod  time.Time
+	settingsSize int64
 }
 
 // Defaults returns a fresh copy of InfoHub's built-in defaults, including
@@ -184,7 +189,11 @@ func Load(path, rootDir string) (*Config, error) {
 		SettingsPath: settingsPath,
 	}
 	merged := mergeMaps(Defaults(), yamlMap)
-	if flat := cfg.ReadSettings(); len(flat) > 0 {
+	flat, err := cfg.readSettingsStrict()
+	if err != nil {
+		return nil, err
+	}
+	if len(flat) > 0 {
 		merged = mergeMaps(merged, nestFlat(flat))
 	}
 	merged["_path"] = path
@@ -192,17 +201,15 @@ func Load(path, rootDir string) (*Config, error) {
 		setNested(merged, "hub.database", db)
 	}
 	cfg.raw = merged
+	cfg.yamlMod, cfg.yamlSize = statSig(path)
+	cfg.settingsMod, cfg.settingsSize = statSig(settingsPath)
 	return cfg, nil
 }
 
-// ReadSettings loads flat overrides from config/settings.local.json.
+// ReadSettings loads flat overrides from config/settings.local.json, returning an empty map if unavailable.
 func (c *Config) ReadSettings() map[string]any {
-	b, err := os.ReadFile(c.SettingsPath)
+	out, err := c.readSettingsStrict()
 	if err != nil {
-		return map[string]any{}
-	}
-	var out map[string]any
-	if err := json.Unmarshal(b, &out); err != nil || out == nil {
 		return map[string]any{}
 	}
 	return out
@@ -211,6 +218,8 @@ func (c *Config) ReadSettings() map[string]any {
 // SaveSettings validates and atomically persists flat editable overrides, then
 // updates the in-memory merged config.
 func (c *Config) SaveSettings(patch map[string]any) (map[string]any, error) {
+	c.fileMu.Lock()
+	defer c.fileMu.Unlock()
 	flat := make(map[string]any, len(patch))
 	for k, v := range patch {
 		flat[k] = v
@@ -266,7 +275,10 @@ func (c *Config) SaveSettings(patch map[string]any) (map[string]any, error) {
 		}
 		flat["hub.backup.interval_days"] = days
 	}
-	existing := c.ReadSettings()
+	existing, err := c.readSettingsStrict()
+	if err != nil {
+		return nil, err
+	}
 	data := make(map[string]any, len(existing)+len(flat)+2)
 	for k, v := range existing {
 		data[k] = v
@@ -357,23 +369,48 @@ func (c *Config) SaveSettings(patch map[string]any) (map[string]any, error) {
 		data["agent_tasks.workspace"] = s
 	}
 
-	if err := os.MkdirAll(filepath.Dir(c.SettingsPath), 0o755); err != nil {
+	dir := filepath.Dir(c.SettingsPath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
 	encoded, err := json.MarshalIndent(data, "", "  ")
 	if err != nil {
 		return nil, err
 	}
-	tmp := c.SettingsPath + ".tmp"
-	if err := os.WriteFile(tmp, encoded, 0o600); err != nil {
+	f, err := os.CreateTemp(dir, filepath.Base(c.SettingsPath)+".*.tmp")
+	if err != nil {
+		return nil, err
+	}
+	tmp := f.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if _, err := f.Write(encoded); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if err := f.Close(); err != nil {
 		return nil, err
 	}
 	if err := os.Rename(tmp, c.SettingsPath); err != nil {
-		_ = os.Remove(tmp)
 		return nil, err
 	}
+	cleanup = false
+	sm, ss := statSig(c.SettingsPath)
 	c.mu.Lock()
 	c.raw = mergeMaps(c.raw, nestFlat(data))
+	c.settingsMod, c.settingsSize = sm, ss
 	c.mu.Unlock()
 	return data, nil
 }
